@@ -40,8 +40,15 @@ import java.util.Objects;
 /**
  * 员工加班申请的查询、提交与审批。
  * <p>
- * 规则与请假申请完全一致（只有待审批可改、审批不可自审、撤销只限本人），
- * 差别在时长：按小时计、保留 1 位小数，允许跨天，单次上限 24 小时。
+ * <b>加班单只能本人提交</b>：主管、人事、管理级都不能代他人提，编辑 / 删除 / 撤销同样只限本人
+ * （主管对下属的单只有审批权，通过或驳回）。{@code OvertimeSaveRequest#userId} 传别人直接 403。
+ * <p>
+ * 审批按申请人层级走（专员 → 本部门主管、主管 → 总经理、总经理 → 管理员），
+ * 管理员可审批所有单，任何角色不能审批自己的单。
+ * <p>
+ * 数据范围：管理级 / 人事看全部，主管看「自己 + 本部门下属」，其他人只看自己。
+ * <p>
+ * 时长：按小时计、保留 1 位小数，允许跨天，单次上限 24 小时。
  */
 @Service
 @RequiredArgsConstructor
@@ -118,7 +125,12 @@ public class OvertimeService {
                 .ge("start_time", first.atStartOfDay())
                 .lt("end_time", last.plusDays(1).atStartOfDay());
         if (!canViewAll(me)) {
-            distinctUser.eq("user_id", me.getId());
+            List<String> subordinates = UserRole.subordinateRolesOf(me.getRole());
+            if (subordinates.isEmpty()) {
+                distinctUser.eq("user_id", me.getId());
+            } else {
+                distinctUser.and(x -> x.eq("user_id", me.getId()).or().in("role", subordinates));
+            }
         }
         vo.setMonthStaffCount((long) mapper.selectObjs(distinctUser).size());
         return vo;
@@ -136,20 +148,28 @@ public class OvertimeService {
     @Transactional(rollbackFor = Exception.class)
     public Long create(OvertimeSaveRequest req) {
         SysUser me = currentUserService.require();
-        SysUser target = resolveTarget(req.getUserId(), me);
+        requireSelfApplicant(req.getUserId(), me);
         validateTimes(req.getStartTime(), req.getEndTime());
 
         OvertimeApply e = new OvertimeApply();
         e.setApplyNo(generateApplyNo());
-        e.setUserId(target.getId());
-        e.setUserName(target.getRealName());
-        e.setRole(target.getRole());
+        e.setUserId(me.getId());
+        e.setUserName(me.getRealName());
+        e.setRole(me.getRole());
         e.setOvertimeType(req.getOvertimeType());
         e.setStartTime(req.getStartTime());
         e.setEndTime(req.getEndTime());
         e.setDurationHours(calcHours(req.getStartTime(), req.getEndTime()));
         e.setReason(req.getReason().trim());
         e.setStatus(ApplyStatus.PENDING);
+        // 管理级提交时，如果系统里没有其他管理级可审，直接通过，避免单据永久卡在待审批
+        if (UserRole.isAdmin(me.getRole()) && !hasOtherAdmin(me.getId())) {
+            e.setStatus(ApplyStatus.APPROVED);
+            e.setApproverId(me.getId());
+            e.setApproverName(me.getRealName());
+            e.setApproveTime(LocalDateTime.now());
+            e.setApproveRemark("系统内暂无其他管理级，自动通过");
+        }
         mapper.insert(e);
         return e.getId();
     }
@@ -159,7 +179,7 @@ public class OvertimeService {
         SysUser me = currentUserService.require();
         OvertimeApply e = getExisting(id);
         requirePending(e, "编辑");
-        requireCanOperate(e, me, "编辑");
+        requireOwnOnly(e, me, "编辑");
         validateTimes(req.getStartTime(), req.getEndTime());
 
         if (req.getUserId() != null && !Objects.equals(req.getUserId(), e.getUserId())) {
@@ -194,12 +214,19 @@ public class OvertimeService {
         }
     }
 
+    /**
+     * 审批：按申请人层级找对应审批人（专员 → 本部门主管、主管 → 总经理、总经理 → 管理员），
+     * 管理员可审批所有单；任何角色都不能审自己提交的单。
+     * <p>
+     * update 条件里带上 {@code status = P}，防止两个人同时审批时后点的那个覆盖前一个结果。
+     */
     @Transactional(rollbackFor = Exception.class)
     public void approve(Long id, ApproveRequest req) {
-        SysUser me = currentUserService.requireManager("审批加班申请");
+        SysUser me = currentUserService.require();
         OvertimeApply e = getExisting(id);
-        if (Objects.equals(e.getUserId(), me.getId())) {
-            throw new BusinessException(ResultCode.FORBIDDEN, "不能审批自己提交的加班申请，请交给其他主管");
+        boolean self = Objects.equals(e.getUserId(), me.getId());
+        if (!UserRole.canApproveApply(me.getRole(), e.getRole(), self)) {
+            throw new BusinessException(ResultCode.FORBIDDEN, approveDeniedMessage(e, self));
         }
         requirePending(e, ApplyStatus.APPROVED.equals(req.getResult()) ? "通过" : "驳回");
         if (ApplyStatus.REJECTED.equals(req.getResult()) && !StringUtils.hasText(req.getRemark())) {
@@ -224,18 +251,28 @@ public class OvertimeService {
         SysUser me = currentUserService.require();
         OvertimeApply e = getExisting(id);
         requirePending(e, "删除");
-        requireCanOperate(e, me, "删除");
+        requireOwnOnly(e, me, "删除");
         mapper.deleteById(id);
     }
 
     /* ================= 内部方法 ================= */
 
+    /**
+     * 数据范围：管理级 / 人事看全部；主管看「自己 + 本部门下属」；其他人只看自己。
+     * <p>
+     * 下属按单据里的 {@code role} 快照匹配，员工调岗后历史单仍留在原主管名下。
+     */
     private LambdaQueryWrapper<OvertimeApply> scope(SysUser me) {
         LambdaQueryWrapper<OvertimeApply> w = Wrappers.lambdaQuery();
-        if (!canViewAll(me)) {
-            w.eq(OvertimeApply::getUserId, me.getId());
+        if (canViewAll(me)) {
+            return w;
         }
-        return w;
+        List<String> subordinates = UserRole.subordinateRolesOf(me.getRole());
+        if (subordinates.isEmpty()) {
+            return w.eq(OvertimeApply::getUserId, me.getId());
+        }
+        return w.and(x -> x.eq(OvertimeApply::getUserId, me.getId())
+                .or().in(OvertimeApply::getRole, subordinates));
     }
 
     private LambdaQueryWrapper<OvertimeApply> monthApprovedScope(SysUser me, LocalDate first, LocalDate last) {
@@ -252,37 +289,55 @@ public class OvertimeService {
                 .ge("start_time", first.atStartOfDay())
                 .lt("end_time", last.plusDays(1).atStartOfDay());
         if (!canViewAll(me)) {
-            w.eq("user_id", me.getId());
+            List<String> subordinates = UserRole.subordinateRolesOf(me.getRole());
+            if (subordinates.isEmpty()) {
+                w.eq("user_id", me.getId());
+            } else {
+                w.and(x -> x.eq("user_id", me.getId()).or().in("role", subordinates));
+            }
         }
         return w;
     }
 
+    /**
+     * 能看全部申请：管理级（管理员 / 总经理）+ 人事岗。
+     * <p>
+     * 主管不再看全公司，只在自己部门范围内看（见 {@link #scope}）；
+     * 「能看」不等于「能批」，审批权限由 {@link UserRole#canApproveApply} 单独判断。
+     */
     private boolean canViewAll(SysUser user) {
-        return UserRole.canManage(user.getRole()) || UserRole.isHr(user.getRole());
+        return UserRole.isAdmin(user.getRole()) || UserRole.isHr(user.getRole());
     }
 
     private void fillPermissions(OvertimeVO vo, SysUser me) {
         boolean pending = ApplyStatus.PENDING.equals(vo.getStatus());
         boolean mine = Objects.equals(vo.getUserId(), me.getId());
-        boolean manager = UserRole.canManage(me.getRole());
 
-        vo.setCanApprove(pending && manager && !mine);
+        vo.setCanApprove(pending && UserRole.canApproveApply(me.getRole(), vo.getRole(), mine));
         vo.setCanCancel(pending && mine);
-        vo.setCanEdit(pending && (mine || manager));
-        vo.setCanDelete(pending && (mine || manager));
+        // 编辑 / 删除同样只限本人：主管对下属的单只能审批，不能替人改或删
+        vo.setCanEdit(pending && mine);
+        vo.setCanDelete(pending && mine);
     }
 
     private void requireCanView(OvertimeApply e, SysUser me) {
-        if (!canViewAll(me) && !Objects.equals(e.getUserId(), me.getId())) {
-            throw new BusinessException(ResultCode.FORBIDDEN, "只能查看自己提交的加班申请");
+        if (!canView(e, me)) {
+            throw new BusinessException(ResultCode.FORBIDDEN, "只能查看自己或本部门下属提交的加班申请");
         }
     }
 
-    private void requireCanOperate(OvertimeApply e, SysUser me, String action) {
-        if (Objects.equals(e.getUserId(), me.getId())) {
-            return;
+    /** 单条可见性：与 {@link #scope} 同一套范围，避免「列表能看、点进去 403」 */
+    private boolean canView(OvertimeApply e, SysUser me) {
+        if (canViewAll(me) || Objects.equals(e.getUserId(), me.getId())) {
+            return true;
         }
-        if (!canViewAll(me)) {
+        List<String> subordinates = UserRole.subordinateRolesOf(me.getRole());
+        return !subordinates.isEmpty() && subordinates.contains(e.getRole());
+    }
+
+    /** 改 / 删只能动自己的单：主管、人事、管理级都不例外（主管对下属只有审批权） */
+    private void requireOwnOnly(OvertimeApply e, SysUser me, String action) {
+        if (!Objects.equals(e.getUserId(), me.getId())) {
             throw new BusinessException(ResultCode.FORBIDDEN, "只能" + action + "自己提交的加班申请");
         }
     }
@@ -294,6 +349,22 @@ public class OvertimeService {
         }
     }
 
+    /** 审批被拒时的提示：自审和「找错人」分开说，前端可直接弹给用户看 */
+    private String approveDeniedMessage(OvertimeApply e, boolean self) {
+        if (self) {
+            return "不能审批自己提交的加班申请，请交给对应主管或上级";
+        }
+        return "这张加班单应由「" + UserRole.approverLabelOf(e.getRole()) + "」审批，当前角色无权处理";
+    }
+
+    /** 系统里是否还有其他启用中的管理级（管理级提交时用于兜底，避免无人可审） */
+    private boolean hasOtherAdmin(Long excludeUserId) {
+        return userMapper.selectCount(Wrappers.<SysUser>lambdaQuery()
+                .in(SysUser::getRole, UserRole.adminCodes())
+                .eq(SysUser::getStatus, 1)
+                .ne(SysUser::getId, excludeUserId)) > 0;
+    }
+
     private OvertimeApply getExisting(Long id) {
         OvertimeApply e = mapper.selectById(id);
         if (e == null) {
@@ -302,18 +373,11 @@ public class OvertimeService {
         return e;
     }
 
-    private SysUser resolveTarget(Long userId, SysUser me) {
-        if (userId == null || Objects.equals(userId, me.getId())) {
-            return me;
+    /** 申请人只能是本人：请求里带了别人的 id 直接拒绝，杜绝主管 / 人事代提 */
+    private void requireSelfApplicant(Long userId, SysUser me) {
+        if (userId != null && !Objects.equals(userId, me.getId())) {
+            throw new BusinessException(ResultCode.FORBIDDEN, "加班申请只能由本人提交，不能代他人申请");
         }
-        if (!canViewAll(me)) {
-            throw new BusinessException(ResultCode.FORBIDDEN, "只能为自己提交加班申请，代提请联系主管或人事");
-        }
-        SysUser target = userMapper.selectById(userId);
-        if (target == null) {
-            throw new BusinessException(ResultCode.DATA_NOT_FOUND, "员工不存在或已被删除");
-        }
-        return target;
     }
 
     /** 起止校验：结束要晚于开始、至少 0.5 小时、单次不超过 24 小时（允许跨天） */

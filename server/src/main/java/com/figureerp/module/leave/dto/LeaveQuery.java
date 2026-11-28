@@ -12,7 +12,7 @@ import java.time.LocalDate;
  * 请假单列表查询条件。
  * <p>
  * 日期区间按「请假开始时间」过滤，用于筛出某段时间内请假的人；
- * 执行级账号（人事岗除外）看列表时后端强制只看自己。
+ * 除管理级（管理员 / 总经理）外，后端强制只看自己提交的申请，{@code userId} 参数对他们无效。
  */
 @Data
 @Schema(description = "请假单查询条件")
@@ -30,7 +30,7 @@ public class LeaveQuery {
     @Schema(description = "关键字，匹配单号 / 申请人姓名 / 请假事由", example = "张三")
     private String keyword;
 
-    @Schema(description = "申请人 ID，主管按人筛选时使用")
+    @Schema(description = "申请人 ID，仅管理级按人筛选时生效；其他角色传了也会被忽略")
     private Long userId;
 
     @Schema(description = "请假类型：A 事假 / B 病假 / C 年假 / D 调休 / E 婚假 / F 产假 / G 其他")

@@ -1,8 +1,28 @@
 /* 临时验证脚本：走一遍「员工列表 / 员工维护」的真实操作流程并截图 */
 const { chromium } = require('playwright-core')
+const { execSync } = require('child_process')
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 const BASE = 'http://localhost:5173'
+
+/**
+ * 脚本每跑一次会新增并逻辑删除一个 zhaoliu，软删记录仍占用 username，
+ * 下次再建就会提示「账号已被占用」。跑之前先物理清掉，保证可重复执行。
+ */
+function preClean() {
+  if (!process.env.MYSQL_PWD) {
+    console.log('（未设置 MYSQL_PWD，跳过预清理；若已存在 zhaoliu 会导致新增失败）')
+    return
+  }
+  try {
+    execSync(`mysql -uroot figure_erp -e "DELETE FROM sys_user WHERE username = 'zhaoliu'"`, {
+      env: process.env,
+      stdio: 'pipe'
+    })
+  } catch (e) {
+    console.log('预清理失败：' + (e.stderr ? e.stderr.toString() : e.message))
+  }
+}
 
 async function pickOption(page, selectLocator, text) {
   await selectLocator.click()
@@ -13,6 +33,7 @@ async function pickOption(page, selectLocator, text) {
 }
 
 ;(async () => {
+  preClean()
   const browser = await chromium.launch({ executablePath: CHROME, headless: true })
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 

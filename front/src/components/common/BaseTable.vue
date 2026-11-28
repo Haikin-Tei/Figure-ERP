@@ -21,6 +21,12 @@
           </span>
         </template>
       </el-table-column>
+
+      <!-- 3. 空状态透传：父组件的 #empty 插槽要显式交给 el-table，
+           否则 Element Plus 会退回自带的英文 "No Data" -->
+      <template v-if="$slots.empty" #empty>
+        <slot name="empty"></slot>
+      </template>
     </el-table>
 
     <!-- 4. 内置分页器 (可选) -->

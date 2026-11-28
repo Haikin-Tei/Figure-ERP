@@ -8,6 +8,9 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
+import org.springframework.format.annotation.DateTimeFormat;
+
+import java.time.LocalDate;
 
 /**
  * 新增 / 编辑员工。
@@ -31,6 +34,32 @@ public class UserSaveRequest {
     @Schema(description = "登录密码，仅新增时生效，至少 6 位")
     @Size(max = 64, message = "密码不能超过 64 个字符")
     private String password;
+
+    /* ---- 隐私信息：只有管理级可看明文；人事岗提交变更单时也走这些字段 ---- */
+    @Schema(description = "性别：MALE 男 / FEMALE 女 / UNKNOWN 未知，可空")
+    @Pattern(regexp = "^$|^(MALE|FEMALE|UNKNOWN)$", message = "性别只能是 MALE / FEMALE / UNKNOWN")
+    private String gender;
+
+    @Schema(description = "出生日期 yyyy-MM-dd，可空，不能晚于今天")
+    @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
+    private LocalDate birthDate;
+
+    @Schema(description = "身份证号（15 位或 18 位，18 位校验位可为 X），可空；明文入库")
+    @Size(max = 32, message = "身份证号不能超过 32 个字符")
+    private String idCard;
+
+    @Schema(description = "新身份证号：人事岗看不到原号时填写此项覆盖；留空表示保持原号不变（前端回传的掩码串不会被写入）",
+            hidden = true)
+    @Size(max = 32, message = "身份证号不能超过 32 个字符")
+    private String idCardNew;
+
+    @Schema(description = "籍贯，可空")
+    @Size(max = 100, message = "籍贯不能超过 100 个字符")
+    private String nativePlace;
+
+    @Schema(description = "户籍地址，可空")
+    @Size(max = 300, message = "户籍地址不能超过 300 个字符")
+    private String householdAddress;
 
     @Schema(description = "角色编码，**必填**：ADMIN 管理员 / GM 总经理 / FINANCE_MANAGER 财务主管 / "
             + "FINANCE_STAFF 财务专员 / SALES_MANAGER 销售主管 / SALES_STAFF 销售专员 / "

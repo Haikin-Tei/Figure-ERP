@@ -75,7 +75,7 @@
 
         <div class="flex-grow"></div>
 
-        <span class="data-tip">库存由「入库记录」确认入库后自动累加，不在此页直接改动</span>
+        <span class="data-tip">库存由「出入库记录」的入库单确认后自动累加，出库单与转储会相应扣减，不在此页直接改动</span>
       </div>
     </el-card>
 
@@ -92,9 +92,16 @@
     >
       <template #productName="scope">
         <div class="product-cell">
-          <el-avatar shape="square" :size="40" :src="scope.row.imageUrl || undefined" class="thumb">
-            {{ (scope.row.productName || '?').slice(0, 1) }}
-          </el-avatar>
+          <!-- 点开看大图：与「产品列表 / 作品目录」保持一致的单图预览写法 -->
+          <el-image
+            v-if="scope.row.imageUrl"
+            :src="scope.row.imageUrl"
+            :preview-src-list="[scope.row.imageUrl]"
+            preview-teleported
+            fit="cover"
+            class="thumb"
+          />
+          <div v-else class="thumb thumb-empty">{{ (scope.row.productName || '?').slice(0, 1) }}</div>
           <div class="product-main">
             <div class="product-name">
               <span class="name-text">{{ scope.row.productName || '—' }}</span>
@@ -246,7 +253,7 @@ const warehouseOptions = ref<Warehouse[]>([])
 
 async function fetchWarehouses() {
   try {
-    // 主数据量不大，一次取回来做筛选下拉（与入库记录页一致）
+    // 主数据量不大，一次取回来做筛选下拉（与出入库记录页一致）
     const data = await pageWarehousesApi({ page: 1, size: 200 })
     warehouseOptions.value = data.records
   } catch {
@@ -408,9 +415,27 @@ onMounted(() => {
 
 .thumb {
   flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid #ebeef5;
   background-color: #f0f2f5;
-  color: #909399;
-  font-size: 15px;
+}
+
+/* 有图的缩略图可点开预览，光标给个提示；占位块不提示 */
+.thumb:not(.thumb-empty) {
+  cursor: zoom-in;
+}
+
+.thumb-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-color: transparent;
+  color: #c0c4cc;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .product-main {

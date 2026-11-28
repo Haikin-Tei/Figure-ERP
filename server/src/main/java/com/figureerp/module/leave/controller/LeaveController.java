@@ -26,8 +26,9 @@ import java.util.Map;
 /**
  * 员工请假申请接口（员工权限管理 → 员工请假申请 页面使用）。
  * <p>
- * 员工提交自己的申请；主管级及以上可以代提、编辑、审批（不能审自己的单）；
- * 撤销只能本人操作。权限校验都在 {@link LeaveService} 里。
+ * <b>数据隔离</b>：除管理级（管理员 / 总经理）外，任何角色只能看到自己提交的申请，
+ * 列表 / 详情 / 统计三处口径一致。员工提交、编辑、撤销自己的单；管理级可以代提、
+ * 编辑、审批（不能审自己的单）。权限校验都在 {@link LeaveService} 里。
  */
 @Tag(name = "员工请假", description = "请假申请：提交、撤销、审批、统计")
 @RestController
@@ -37,7 +38,7 @@ public class LeaveController {
 
     private final LeaveService leaveService;
 
-    @Operation(summary = "分页查询请假单", description = "支持单号/姓名/事由关键字、类型、状态、日期区间过滤")
+    @Operation(summary = "分页查询请假单", description = "支持单号/姓名/事由关键字、类型、状态、日期区间过滤；非管理级只能查到自己的单")
     @GetMapping("/page")
     public Result<PageResult<LeaveVO>> page(@Valid LeaveQuery q) {
         return Result.success(leaveService.page(q));
@@ -49,7 +50,7 @@ public class LeaveController {
         return Result.success(leaveService.detail(id));
     }
 
-    @Operation(summary = "请假统计", description = "待审批单数 + 本月已通过的单数 / 天数 / 人数")
+    @Operation(summary = "请假统计", description = "口径与列表一致：非管理级只统计自己的单")
     @GetMapping("/summary")
     public Result<LeaveSummaryVO> summary() {
         return Result.success(leaveService.summary());
@@ -81,7 +82,7 @@ public class LeaveController {
         return Result.success("已撤销", null);
     }
 
-    @Operation(summary = "审批请假申请", description = "主管级及以上；不能审批自己提交的单；驳回要填原因")
+    @Operation(summary = "审批请假申请", description = "仅管理级（管理员 / 总经理）；不能审批自己提交的单；驳回要填原因")
     @PutMapping("/{id}/approve")
     public Result<Void> approve(@PathVariable Long id, @Valid @RequestBody ApproveRequest req) {
         leaveService.approve(id, req);

@@ -6,6 +6,9 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.figureerp.common.exception.BusinessException;
 import com.figureerp.common.result.PageResult;
 import com.figureerp.common.result.ResultCode;
+import com.figureerp.module.acg.converter.AcgEnums;
+import com.figureerp.module.acg.entity.AcgWork;
+import com.figureerp.module.acg.mapper.AcgWorkMapper;
 import com.figureerp.module.manufacturer.entity.Manufacturer;
 import com.figureerp.module.manufacturer.mapper.ManufacturerMapper;
 import com.figureerp.module.product.converter.FigureProductConverter;
@@ -34,7 +37,9 @@ import java.util.Objects;
  * <ul>
  *   <li>带盒重量必须大于 0；</li>
  *   <li>商品图片必须 3~4 张（容量要求）；</li>
- *   <li>货号（code）填写后不可与其他商品重复；</li>
+ *   <li>SKU（code）是系统内唯一标识：新增时留空自动生成 {@code FP000001} 起，
+ *       手填则不可与其他商品重复；编辑时留空沿用原值；</li>
+ *   <li>条形码（barcode）可空、不唯一，仅作扫码查找用；</li>
  *   <li>查询所有登录用户可用；增删改需要管理员或主管。</li>
  * </ul>
  */
@@ -48,7 +53,9 @@ public class FigureProductService {
 
     private final FigureProductMapper mapper;
     private final ManufacturerMapper manufacturerMapper;
+    private final AcgWorkMapper acgWorkMapper;
     private final CurrentUserService currentUserService;
+    private final SkuCodeGenerator skuCodeGenerator;
 
     /* ================= 查询 ================= */
 
@@ -60,6 +67,9 @@ public class FigureProductService {
         }
         if (StringUtils.hasText(q.getCode())) {
             w.like(FigureProduct::getCode, q.getCode().trim());
+        }
+        if (StringUtils.hasText(q.getBarcode())) {
+            w.like(FigureProduct::getBarcode, q.getBarcode().trim());
         }
         if (StringUtils.hasText(q.getBrand())) {
             w.like(FigureProduct::getBrand, q.getBrand().trim());
@@ -82,12 +92,13 @@ public class FigureProductService {
 
         Page<FigureProduct> page = mapper.selectPage(new Page<>(q.getPage(), q.getSize()), w);
         Map<Long, Manufacturer> manufacturers = loadManufacturers(page.getRecords());
-        return PageResult.of(page, p -> toVO(p, manufacturers));
+        Map<Long, AcgWork> works = loadWorks(page.getRecords());
+        return PageResult.of(page, p -> toVO(p, manufacturers, works));
     }
 
     public FigureProductVO detail(Long id) {
         FigureProduct p = getExisting(id);
-        return toVO(p, loadManufacturers(List.of(p)));
+        return toVO(p, loadManufacturers(List.of(p)), loadWorks(List.of(p)));
     }
 
     /* ================= 维护 ================= */
@@ -98,11 +109,18 @@ public class FigureProductService {
         validate(req);
         checkCodeUnique(req.getCode(), null);
         Manufacturer manufacturer = resolveManufacturer(req.getManufacturerId());
+        AcgWork work = resolveWork(req.getWorkId());
 
         FigureProduct p = new FigureProduct();
-        apply(p, req, manufacturer);
+        apply(p, req, manufacturer, work);
+        // 没填 SKU 就由系统补一个（FP000001 起），保证每个商品都有唯一编码
+        if (!StringUtils.hasText(p.getCode())) {
+            p.setCode(skuCodeGenerator.next());
+            log.info("商品未填写 SKU，自动生成: {} - {}", p.getCode(), req.getName());
+        }
         mapper.insert(p);
-        log.info("新增手办商品: id={} name={} manufacturerId={}", p.getId(), req.getName(), p.getManufacturerId());
+        log.info("新增手办商品: id={} name={} manufacturerId={} workId={}",
+                p.getId(), req.getName(), p.getManufacturerId(), p.getWorkId());
         return p.getId();
     }
 
@@ -110,15 +128,21 @@ public class FigureProductService {
     public void update(Long id, FigureProductSaveRequest req) {
         currentUserService.requireManager("维护手办商品");
         validate(req);
-        getExisting(id);
+        FigureProduct exist = getExisting(id);
         checkCodeUnique(req.getCode(), id);
         Manufacturer manufacturer = resolveManufacturer(req.getManufacturerId());
+        AcgWork work = resolveWork(req.getWorkId());
 
         FigureProduct p = new FigureProduct();
         p.setId(id);
-        apply(p, req, manufacturer);
+        apply(p, req, manufacturer, work);
+        // 编辑时 SKU 留空：沿用原值（老数据本来就没有编码才补一个），唯一标识不能变空
+        if (!StringUtils.hasText(p.getCode())) {
+            p.setCode(StringUtils.hasText(exist.getCode()) ? exist.getCode() : skuCodeGenerator.next());
+        }
         mapper.updateById(p);
-        log.info("编辑手办商品: id={} name={} manufacturerId={}", id, req.getName(), p.getManufacturerId());
+        log.info("编辑手办商品: id={} name={} manufacturerId={} workId={}",
+                id, req.getName(), p.getManufacturerId(), p.getWorkId());
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -146,14 +170,19 @@ public class FigureProductService {
 
     /* ================= 内部方法 ================= */
 
-    /** 实体 → 出参：已关联厂商时，品牌名称与 Logo 取自厂商目录最新数据 */
-    private FigureProductVO toVO(FigureProduct p, Map<Long, Manufacturer> manufacturers) {
+    /** 实体 → 出参：已关联厂商时品牌与 Logo 取厂商目录最新数据；已关联作品时作品名取作品目录最新数据 */
+    private FigureProductVO toVO(FigureProduct p, Map<Long, Manufacturer> manufacturers, Map<Long, AcgWork> works) {
         FigureProductVO vo = FigureProductConverter.toVO(p);
         // 注意：未关联厂商时 manufacturerId 为 null，不能用 Map.of() 去 get(null)（会抛 NPE）
         Manufacturer m = p.getManufacturerId() == null ? null : manufacturers.get(p.getManufacturerId());
         if (m != null) {
             vo.setBrand(m.getName());
             vo.setManufacturerLogo(m.getLogo());
+        }
+        AcgWork work = p.getWorkId() == null ? null : works.get(p.getWorkId());
+        if (work != null) {
+            vo.setWorkName(work.getName());
+            vo.setWorkTypeText(AcgEnums.typeText(work.getWorkType()));
         }
         return vo;
     }
@@ -175,6 +204,23 @@ public class FigureProductService {
         return map;
     }
 
+    /** 批量查当前页涉及的作品，避免 N+1 */
+    private Map<Long, AcgWork> loadWorks(List<FigureProduct> products) {
+        List<Long> ids = products.stream()
+                .map(FigureProduct::getWorkId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, AcgWork> map = new HashMap<>();
+        for (AcgWork w : acgWorkMapper.selectByIds(ids)) {
+            map.put(w.getId(), w);
+        }
+        return map;
+    }
+
     /** 校验并取出厂商；传 null 表示清空关联。停用的厂商仍允许保存（历史数据可编辑） */
     private Manufacturer resolveManufacturer(Long manufacturerId) {
         if (manufacturerId == null) {
@@ -185,6 +231,22 @@ public class FigureProductService {
             throw new BusinessException(ResultCode.DATA_NOT_FOUND, "所选厂商不存在或已被删除");
         }
         return m;
+    }
+
+    /**
+     * 校验并取出来自「作品目录及维护」的作品；传 null 表示不关联。
+     * <p>
+     * 停用的作品仍允许保存：商品是老数据时，作品可能已经下架，不能因此卡住编辑。
+     */
+    private AcgWork resolveWork(Long workId) {
+        if (workId == null) {
+            return null;
+        }
+        AcgWork w = acgWorkMapper.selectById(workId);
+        if (w == null) {
+            throw new BusinessException(ResultCode.DATA_NOT_FOUND, "所选作品不存在或已被删除");
+        }
+        return w;
     }
 
     private void validate(FigureProductSaveRequest req) {
@@ -210,18 +272,21 @@ public class FigureProductService {
         w.last("LIMIT 1");
         FigureProduct exist = mapper.selectOne(w);
         if (exist != null) {
-            throw new BusinessException(ResultCode.DATA_ALREADY_EXISTS, "货号已存在：" + trimmed);
+            throw new BusinessException(ResultCode.DATA_ALREADY_EXISTS, "SKU 已存在：" + trimmed);
         }
     }
 
-    private void apply(FigureProduct p, FigureProductSaveRequest req, Manufacturer manufacturer) {
+    private void apply(FigureProduct p, FigureProductSaveRequest req, Manufacturer manufacturer, AcgWork work) {
         p.setName(req.getName().trim());
-        p.setCode(StringUtils.hasText(req.getCode()) ? req.getCode().trim() : null);
+        p.setCode(blankToNull(req.getCode()));
+        p.setBarcode(blankToNull(req.getBarcode()));
         // 选了厂商就以厂商目录为准（名称随厂商改名自动同步）；没选则保留自由文本，兼容老数据
         p.setManufacturerId(manufacturer == null ? null : manufacturer.getId());
         p.setBrand(manufacturer != null ? manufacturer.getName() : blankToNull(req.getBrand()));
         p.setSeries(blankToNull(req.getSeries()));
         p.setCharacterName(blankToNull(req.getCharacterName()));
+        // 作品名不落快照列：详情/列表统一按 work_id 回查作品目录，作品改名后自动跟着变
+        p.setWorkId(work == null ? null : work.getId());
         p.setMaterial(blankToNull(req.getMaterial()));
         p.setLengthCm(req.getLengthCm());
         p.setWidthCm(req.getWidthCm());

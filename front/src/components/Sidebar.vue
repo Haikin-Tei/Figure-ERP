@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { PieChart, TrendCharts, HomeFilled } from '@element-plus/icons-vue'
 // 引入刚才创建的配置文件和数据
-import { menuData } from './menuConfig'
+import { menuData, type MenuItem } from './menuConfig'
 import { useUserStore } from '@/stores/user'
 import { canViewDashboard } from '@/utils/role'
 
@@ -18,6 +18,27 @@ const activeIndex = computed(() => route.path)
  * 其他人菜单里只有「工作台」，避免点进去看到一个和自己无关的销售数据页。
  */
 const showDashboard = computed(() => canViewDashboard(userStore.userInfo))
+
+/**
+ * 按角色过滤菜单。
+ * <p>
+ * 规则：`roles` 不填 = 所有人可见；填了就把当前角色不在名单里的项去掉。
+ * 父级（含三层）在子项被清空后一并隐藏 —— 否则会出现「点开物流管理只有一个空目录」。
+ */
+function filterByRole(items: MenuItem[], role: string): MenuItem[] {
+  return items
+    .map((item) => ({
+      ...item,
+      children: item.children ? filterByRole(item.children, role) : undefined
+    }))
+    .filter((item) => {
+      if (item.roles && !item.roles.includes(role)) return false
+      if (item.children && item.children.length === 0) return false
+      return true
+    })
+}
+
+const visibleMenu = computed(() => filterByRole(menuData, userStore.userInfo?.role ?? ''))
 </script>
 
 <template>
@@ -50,7 +71,7 @@ const showDashboard = computed(() => canViewDashboard(userStore.userInfo))
       </el-menu-item>
 
       <!-- 3. 动态渲染其他菜单 -->
-      <template v-for="item in menuData" :key="item.index">
+      <template v-for="item in visibleMenu" :key="item.index">
         <el-sub-menu :index="item.index">
           <template #title>
             <el-icon><component :is="item.icon" /></el-icon>

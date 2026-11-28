@@ -97,7 +97,19 @@ public class AcgDataInitializer implements ApplicationRunner {
                             62, 62, 55, 600, 33000, "暗黑,血腥,邪道"),
                     new Seed("ACG-014", "宝可梦", "ポケットモンスター", AcgEnums.TYPE_GAME,
                             "The Pokémon Company", "Game Freak", "—", 1996, AcgEnums.STATUS_ONGOING,
-                            80, 80, 84, 7000, 320000, "童年,IP常青,游戏")
+                            80, 80, 84, 7000, 320000, "童年,IP常青,游戏"),
+                    new Seed("ACG-015", "某科学的超电磁炮", "とある科学の超電磁砲", AcgEnums.TYPE_ANIME,
+                            "KADOKAWA", "J.C.STAFF", "镰池和马", 2009, AcgEnums.STATUS_ONGOING,
+                            70, 71, 73, 3400, 52000, "学园都市,超能力,外传,百合"),
+                    new Seed("ACG-016", "名侦探柯南", "名探偵コナン", AcgEnums.TYPE_ANIME,
+                            "小学馆", "TMS Entertainment", "青山刚昌", 1996, AcgEnums.STATUS_ONGOING,
+                            82, 83, 85, 6800, 295000, "推理,悬疑,长寿番,剧场版"),
+                    new Seed("ACG-017", "魔法少女小圆", "魔法少女まどか☆マギカ", AcgEnums.TYPE_ANIME,
+                            "Aniplex", "SHAFT", "Magica Quartet", 2011, AcgEnums.STATUS_FINISHED,
+                            66, 66, 68, 2100, 74000, "魔法少女,剧情,原创,致郁"),
+                    new Seed("ACG-018", "胆大党", "ダンダダン", AcgEnums.TYPE_ANIME,
+                            "集英社", "Science SARU", "龙幸伸", 2024, AcgEnums.STATUS_ONGOING,
+                            72, 75, 79, 4600, 41000, "超自然,战斗,喜剧,新番")
             );
 
             LocalDate today = LocalDate.now();

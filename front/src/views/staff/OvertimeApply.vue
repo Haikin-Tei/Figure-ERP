@@ -216,23 +216,9 @@
       destroy-on-close
     >
       <el-form ref="formRef" :model="form" :rules="rules" label-width="90px">
-        <el-form-item label="申请人" prop="userId">
-          <el-select
-            v-model="form.userId"
-            placeholder="请选择申请人"
-            filterable
-            :disabled="isEdit || !canOperateOthers"
-            style="width: 100%"
-          >
-            <el-option
-              v-for="u in employeeOptions"
-              :key="u.id"
-              :label="`${u.realName}（${u.roleLabel}）`"
-              :value="u.id"
-            />
-          </el-select>
-          <div v-if="isEdit" class="form-tip">编辑时不能更换申请人</div>
-          <div v-else-if="!canOperateOthers" class="form-tip">只能为自己提交申请</div>
+        <el-form-item label="申请人">
+          <el-input :model-value="applicantName" disabled />
+          <div class="form-tip">加班申请只能由本人提交，主管不能代提</div>
         </el-form-item>
 
         <el-form-item label="加班类型" prop="overtimeType">
@@ -353,18 +339,13 @@ import {
   type OvertimeSaveParams,
   type OvertimeSummary
 } from '@/api/overtime'
-import { pageUsersApi } from '@/api/user'
-import type { UserInfo } from '@/api/auth'
+import type { DictItem } from '@/api/user'
 import { useUserStore } from '@/stores/user'
-import { canManageBusiness } from '@/utils/role'
 
 const userStore = useUserStore()
 
-/** 主管级及以上，或人事岗：可以看全部申请、代人提交 */
-const canOperateOthers = computed(() => {
-  const user = userStore.userInfo
-  return canManageBusiness(user) || (user?.role ?? '').startsWith('HR_')
-})
+/** 申请人固定为当前登录人：加班单不接受代提，后端同样会拒掉别人的 userId */
+const applicantName = computed(() => userStore.userInfo?.realName ?? '当前登录人')
 
 /* ---------------- 展示格式化 ---------------- */
 
@@ -389,25 +370,19 @@ const typeTagType = (type?: string): 'primary' | 'warning' | 'danger' | 'info' =
   return 'info'
 }
 
-/* ---------------- 字典与员工下拉 ---------------- */
+/* ---------------- 字典 ---------------- */
 
 const dicts = reactive<{
-  overtimeTypes: { code: string; label: string }[]
-  statuses: { code: string; label: string }[]
+  overtimeTypes: DictItem[]
+  statuses: DictItem[]
 }>({ overtimeTypes: [], statuses: [] })
 
-const employeeOptions = ref<UserInfo[]>([])
-
 async function fetchOptions() {
-  const [d, users] = await Promise.all([
-    getOvertimeDictsApi().catch(() => null),
-    pageUsersApi({ page: 1, size: 200, status: 1 }).catch(() => null)
-  ])
+  const d = await getOvertimeDictsApi().catch(() => null)
   if (d) {
     dicts.overtimeTypes = d.overtimeTypes
     dicts.statuses = d.statuses
   }
-  employeeOptions.value = users?.records ?? []
 }
 
 /* ---------------- 统计 ---------------- */
@@ -522,7 +497,6 @@ const form = reactive<OvertimeForm>({
 })
 
 const rules: FormRules = {
-  userId: [{ required: true, message: '请选择申请人', trigger: 'change' }],
   overtimeType: [{ required: true, message: '请选择加班类型', trigger: 'change' }],
   startTime: [{ required: true, message: '请选择加班开始时间', trigger: 'change' }],
   endTime: [{ required: true, message: '请选择加班结束时间', trigger: 'change' }],

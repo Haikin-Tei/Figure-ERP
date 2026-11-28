@@ -24,10 +24,12 @@ public final class FigureProductConverter {
         vo.setId(p.getId());
         vo.setName(p.getName());
         vo.setCode(p.getCode());
+        vo.setBarcode(p.getBarcode());
         vo.setManufacturerId(p.getManufacturerId());
         vo.setBrand(p.getBrand());
         vo.setSeries(p.getSeries());
         vo.setCharacterName(p.getCharacterName());
+        vo.setWorkId(p.getWorkId());
         vo.setMaterial(p.getMaterial());
         vo.setLengthCm(p.getLengthCm());
         vo.setWidthCm(p.getWidthCm());

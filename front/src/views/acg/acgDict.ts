@@ -22,14 +22,16 @@ export const RELEASE_STATUSES: Option[] = [
   { value: 'UPCOMING', label: '待播出' }
 ]
 
-/** 排序选项 */
+/**
+ * 排序选项
+ *
+ * 只保留与页面可见列对应的两种排序：表格里已经不展示热度与销量，
+ * 再提供「按热度排」用户看不出顺序依据。后端仍支持 heatDesc / salesDesc 等，
+ * 以后要把这几列放回来，在这里补回选项即可。
+ */
 export const SORT_OPTIONS: Option[] = [
-  { value: 'heatDesc', label: '热度从高到低' },
-  { value: 'heatAsc', label: '热度从低到高' },
-  { value: 'salesDesc', label: '月销量从高到低' },
-  { value: 'salesAsc', label: '月销量从低到高' },
-  { value: 'yearDesc', label: '发行年份从新到旧' },
-  { value: 'createDesc', label: '最近录入优先' }
+  { value: 'createDesc', label: '最近录入优先' },
+  { value: 'yearDesc', label: '发行年份从新到旧' }
 ]
 
 /** 潜力等级展示元数据 */

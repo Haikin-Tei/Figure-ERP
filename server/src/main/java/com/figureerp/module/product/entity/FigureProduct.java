@@ -23,8 +23,17 @@ public class FigureProduct extends BaseEntity {
     /** 商品名称（手办全称） */
     private String name;
 
-    /** 货号 / SKU，可空，填写后不可与其他商品重复 */
+    /** SKU 编码，系统内唯一；新增时留空由 {@link com.figureerp.module.product.service.SkuCodeGenerator} 生成 */
     private String code;
+
+    /**
+     * 品类条形码（EAN-13 / UPC-A 等），可空。
+     * <p>
+     * 不设唯一：同一品类的不同商品可能共用同一个码，用户也可能先录码后补型号。
+     * {@code ALWAYS} 策略让「编辑时清空条码」能真正写成 NULL。
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String barcode;
 
     /**
      * 厂商 ID（manufacturer.id），商品品牌的来源。
@@ -44,6 +53,14 @@ public class FigureProduct extends BaseEntity {
 
     /** 角色名 */
     private String characterName;
+
+    /**
+     * ACG 作品 ID（acg_work.id），商品来自哪部作品。
+     * <p>
+     * 和 {@code manufacturerId} 一样用 {@code ALWAYS} 策略，编辑时才能把「作品来自」清空成 NULL。
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Long workId;
 
     /** 材质，如 PVC/ABS */
     private String material;

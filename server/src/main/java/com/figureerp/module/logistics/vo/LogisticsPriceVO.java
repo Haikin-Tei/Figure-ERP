@@ -59,6 +59,12 @@ public class LogisticsPriceVO {
 
     private Integer status;
 
+    @Schema(description = "正在变更中的变更单号；不为空说明这条价格的改动还在等审批，此时 status 会被临时置为停用")
+    private String pendingChangeNo;
+
+    @Schema(description = "正在变更中的变更单 id，前端可据此跳转到变更单详情")
+    private Long pendingChangeId;
+
     private String remark;
 
     private LocalDateTime createTime;

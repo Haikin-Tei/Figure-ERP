@@ -299,7 +299,7 @@ import {
   type AttendanceSaveParams,
   type AttendanceSummary
 } from '@/api/attendance'
-import { pageUsersApi } from '@/api/user'
+import { pageUsersApi, type DictItem } from '@/api/user'
 import type { UserInfo } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
 import { canManageBusiness } from '@/utils/role'
@@ -334,7 +334,7 @@ const outTagType = (status: string): 'success' | 'warning' | 'danger' | 'info' =
 
 /* ---------------- 字典与员工下拉 ---------------- */
 
-const dicts = reactive<{ checkInStatuses: { code: string; label: string }[]; checkOutStatuses: { code: string; label: string }[] }>({
+const dicts = reactive<{ checkInStatuses: DictItem[]; checkOutStatuses: DictItem[] }>({
   checkInStatuses: [],
   checkOutStatuses: []
 })

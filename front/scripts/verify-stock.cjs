@@ -7,7 +7,8 @@
  *  3. 列表从后端加载库存（后端由入库单确认入库后累加，这里只读不造数据）
  *  4. 关键字筛选、仓库筛选、排序切换
  *  5. 库位明细抽屉：点开后能看到仓库 / 货架与数量
- *  6. 无运行时报错
+ *  6. 缩略图点开看大图（el-image 预览，Esc 关闭）
+ *  7. 无运行时报错
  *
  * 本页只读，不写库，所以不需要前置清理。
  */
@@ -74,8 +75,13 @@ function check(ok, label, extra = '') {
     check(/件/.test(bodyText), '数量列带「件」单位')
     check(/¥/.test(bodyText), '金额列带 ¥ 符号')
 
-    const firstRowHtml = await page.locator('.el-table__body .el-table__row').first().innerHTML()
-    check(firstRowHtml.includes('已下架') || firstRowHtml.includes('在售'), '商品状态有标识')
+    // 状态标签只在「已下架 / 已停用」时渲染，正常在售不显示标签；
+    // 原断言里的「在售」字样代码中并不存在（历史遗留），改为断言名称列有内容
+    const nameText = await page
+      .locator('.el-table__body .product-name .name-text')
+      .first()
+      .innerText()
+    check(nameText.trim().length > 0, '商品名称正常展示', nameText.trim())
 
     /* ---------- 4. 关键字筛选 ---------- */
     const keywordInput = page.locator('.filter-bar input').first()
@@ -126,7 +132,38 @@ function check(ok, label, extra = '') {
     await page.keyboard.press('Escape')
     await page.waitForTimeout(400)
 
-    /* ---------- 8. 运行时报错 ---------- */
+    /* ---------- 8. 缩略图点开看大图 ---------- */
+    // 与「产品列表 / 作品目录」同一套 el-image + preview-src-list 写法
+    const thumbs = page.locator('.el-table__body .thumb.el-image')
+    const thumbCount = await thumbs.count()
+    check(thumbCount >= 1, '列表缩略图用 el-image 渲染', `${thumbCount} 张`)
+
+    // 有图的才可点；无图走首字占位，不该出现可点光标
+    const curRows = await page.locator('.el-table__body .el-table__row').count()
+    const emptyThumbs = await page.locator('.el-table__body .thumb-empty').count()
+    check(
+      thumbCount + emptyThumbs === curRows,
+      '每行都有图或占位',
+      `图 ${thumbCount} + 占位 ${emptyThumbs} = ${curRows}`
+    )
+
+    const viewer = page.locator('.el-image-viewer__wrapper')
+    await thumbs.first().click()
+    await viewer.waitFor({ state: 'visible', timeout: 8000 })
+    check(true, '点击缩略图弹出大图预览')
+
+    await page.waitForTimeout(900)
+    const bigLoaded = await page
+      .locator('.el-image-viewer__img')
+      .evaluate((img) => img.complete && img.naturalWidth > 0)
+      .catch(() => false)
+    check(bigLoaded, '预览里的大图已加载')
+
+    await page.keyboard.press('Escape')
+    await viewer.waitFor({ state: 'hidden', timeout: 5000 })
+    check(true, 'Esc 可关闭预览')
+
+    /* ---------- 9. 运行时报错 ---------- */
     const realErrors = errors.filter(
       (e) => !e.includes('favicon') && !e.includes('Download the Vue Devtools')
     )

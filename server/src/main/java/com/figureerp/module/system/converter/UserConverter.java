@@ -1,6 +1,7 @@
 package com.figureerp.module.system.converter;
 
 import com.figureerp.common.constant.UserRole;
+import com.figureerp.common.util.PrivacyUtil;
 import com.figureerp.module.system.entity.SysUser;
 import com.figureerp.module.system.vo.UserVO;
 
@@ -35,6 +36,25 @@ public final class UserConverter {
         vo.setRemark(user.getRemark());
         vo.setLastLoginTime(user.getLastLoginTime());
         vo.setCreateTime(user.getCreateTime());
+        return vo;
+    }
+
+    /**
+     * 带隐私栏的出参。仅员工管理接口调用；登录接口仍走 {@link #toVO(SysUser)}，不带隐私字段。
+     *
+     * @param fullIdCard true=管理级看明文；false=人事岗看掩码
+     */
+    public static UserVO toPrivacyVO(SysUser user, boolean fullIdCard) {
+        UserVO vo = toVO(user);
+        if (vo == null) {
+            return null;
+        }
+        vo.setPrivacyVisible(true);
+        vo.setGender(user.getGender());
+        vo.setBirthDate(user.getBirthDate());
+        vo.setIdCard(PrivacyUtil.maskIdCard(user.getIdCard(), fullIdCard));
+        vo.setNativePlace(user.getNativePlace());
+        vo.setHouseholdAddress(user.getHouseholdAddress());
         return vo;
     }
 }

@@ -9,13 +9,14 @@ import org.springframework.format.annotation.DateTimeFormat;
 import java.time.LocalDate;
 
 /**
- * 入库记录列表查询条件。
+ * 出入库记录列表查询条件。
  * <p>
  * keyword 同时匹配「单号 / 供应商 / 经办人 / 明细里的手办名称」，
  * 其中手办名称需要先查明细再回捞主表，逻辑在 InboundService 里处理。
+ * direction 留空表示入库 + 出库一起查，这是页面默认行为。
  */
 @Data
-@Schema(description = "入库记录查询条件")
+@Schema(description = "出入库记录查询条件")
 public class InboundQuery {
 
     @Schema(description = "页码，从 1 开始", example = "1")
@@ -30,20 +31,23 @@ public class InboundQuery {
     @Schema(description = "关键字，匹配单号 / 供应商 / 经办人 / 手办名称", example = "RK2026")
     private String keyword;
 
-    @Schema(description = "入库仓库 ID")
+    @Schema(description = "方向：IN 入库 / OUT 出库，留空查全部")
+    private String direction;
+
+    @Schema(description = "仓库 ID")
     private Long warehouseId;
 
-    @Schema(description = "状态：D 待入库 / C 已入库 / X 已作废")
+    @Schema(description = "状态：D 待入库 / C 已入库或已出库 / X 已作废")
     private String status;
 
-    @Schema(description = "入库类型：P 采购 / R 退货 / T 调拨 / O 其他")
+    @Schema(description = "类型：入库 P/R/T/O，出库 S/D/U/A")
     private String inboundType;
 
-    @Schema(description = "入库时间起（含当天）", example = "2026-11-01")
+    @Schema(description = "业务时间起（含当天）", example = "2026-11-01")
     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
     private LocalDate startDate;
 
-    @Schema(description = "入库时间止（含当天）", example = "2026-11-30")
+    @Schema(description = "业务时间止（含当天）", example = "2026-11-30")
     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
     private LocalDate endDate;
 }

@@ -16,6 +16,7 @@ import { useUserStore } from '@/stores/user'
 import { canManageBusiness } from '@/utils/role'
 import { getToken } from '@/utils/auth'
 import { getManufacturerOptionsApi, type ManufacturerOption } from '@/api/manufacturer'
+import { getAcgOptionsApi, type AcgOption } from '@/api/acg'
 import axios from 'axios'
 import { formatTime } from '@/views/logistics/useLogisticsDict'
 
@@ -43,6 +44,46 @@ async function loadManufacturerOptions() {
   }
 }
 
+/* ---------------- 作品下拉（作品来源：目录维护 → 作品目录及维护） ---------------- */
+
+/**
+ * 作品可能上百部，下拉走远程搜索：打开时先拉一批（后端按热度取前 200 条），
+ * 用户输入关键字时再按「作品名 / 原名」过滤。只返回启用中的作品。
+ */
+const workOptions = ref<AcgOption[]>([])
+const workLoading = ref(false)
+
+async function loadWorkOptions(keyword?: string) {
+  workLoading.value = true
+  try {
+    workOptions.value = await getAcgOptionsApi(keyword || undefined)
+  } catch {
+    // 拦截器已提示；下拉为空时仍可保存未关联作品的商品
+  } finally {
+    workLoading.value = false
+  }
+}
+
+/** 编辑时若当前作品不在已加载的列表里（作品已停用 / 被关键字过滤掉），补一条占位项保证能回显 */
+const currentWorkName = ref('')
+const formWorkOptions = computed<AcgOption[]>(() => {
+  const id = form.workId
+  if (!id || workOptions.value.some((w) => w.id === id)) {
+    return workOptions.value
+  }
+  return [
+    ...workOptions.value,
+    {
+      id,
+      name: currentWorkName.value || `作品 #${id}`,
+      workType: '',
+      workTypeText: '',
+      releaseYear: null,
+      heatScore: 0
+    }
+  ]
+})
+
 /* ---------------- 列表 ---------------- */
 const loading = ref(false)
 const list = ref<FigureProduct[]>([])
@@ -53,6 +94,7 @@ const query = reactive({
   size: 10,
   name: '',
   code: '',
+  barcode: '',
   manufacturerId: undefined as number | undefined,
   series: '',
   characterName: '',
@@ -67,6 +109,7 @@ async function fetchList() {
       size: query.size,
       name: query.name || undefined,
       code: query.code || undefined,
+      barcode: query.barcode || undefined,
       manufacturerId: query.manufacturerId,
       series: query.series || undefined,
       characterName: query.characterName || undefined,
@@ -91,6 +134,7 @@ function handleSearch() {
 function handleReset() {
   query.name = ''
   query.code = ''
+  query.barcode = ''
   query.manufacturerId = undefined
   query.series = ''
   query.characterName = ''
@@ -123,12 +167,15 @@ const imageUrls = ref<string[]>([])
 const form = reactive({
   name: '',
   code: '',
+  barcode: '',
   /** 选中的厂商（厂商目录），null 表示不关联 */
   manufacturerId: undefined as number | undefined,
   /** 品牌名称：选了厂商时等于厂商名称；老数据未关联厂商时保留原文本 */
   brand: '',
   series: '',
   characterName: '',
+  /** 作品来自（作品目录），undefined 表示不关联 */
+  workId: undefined as number | undefined,
   material: '',
   lengthCm: undefined as number | undefined,
   widthCm: undefined as number | undefined,
@@ -204,10 +251,12 @@ function openCreate() {
   Object.assign(form, {
     name: '',
     code: '',
+    barcode: '',
     manufacturerId: undefined,
     brand: '',
     series: '',
     characterName: '',
+    workId: undefined,
     material: '',
     lengthCm: undefined,
     widthCm: undefined,
@@ -218,6 +267,7 @@ function openCreate() {
   })
   fileList.value = []
   imageUrls.value = []
+  currentWorkName.value = ''
   dialogVisible.value = true
 }
 
@@ -227,10 +277,12 @@ function openEdit(row: FigureProduct) {
   Object.assign(form, {
     name: row.name,
     code: row.code ?? '',
+    barcode: row.barcode ?? '',
     manufacturerId: row.manufacturerId ?? undefined,
     brand: row.brand ?? '',
     series: row.series ?? '',
     characterName: row.characterName ?? '',
+    workId: row.workId ?? undefined,
     material: row.material ?? '',
     lengthCm: row.lengthCm ?? undefined,
     widthCm: row.widthCm ?? undefined,
@@ -241,6 +293,7 @@ function openEdit(row: FigureProduct) {
   })
   fileList.value = buildFileList(row.images)
   imageUrls.value = (row.images || []).filter((u) => u.startsWith('/uploads/'))
+  currentWorkName.value = row.workName ?? ''
   dialogVisible.value = true
 }
 
@@ -289,10 +342,13 @@ async function submitForm() {
     const payload: FigureProductSaveParams = {
       name: form.name.trim(),
       code: form.code.trim() || undefined,
+      barcode: form.barcode.trim() || undefined,
       manufacturerId: form.manufacturerId ?? null,
       brand: form.brand.trim() || undefined,
       series: form.series.trim() || undefined,
       characterName: form.characterName.trim() || undefined,
+      // null 表示清空关联（同名厂商字段的约定：显式传 null 才会把库里写成 NULL）
+      workId: form.workId ?? null,
       material: form.material.trim() || undefined,
       lengthCm: form.lengthCm,
       widthCm: form.widthCm,
@@ -351,6 +407,7 @@ async function handleDelete(row: FigureProduct) {
 
 onMounted(() => {
   loadManufacturerOptions()
+  loadWorkOptions()
   fetchList()
 })
 </script>
@@ -382,7 +439,8 @@ onMounted(() => {
 
       <div class="filter-bar">
         <el-input v-model="query.name" placeholder="商品名称" clearable style="width: 160px" @keyup.enter="handleSearch" @clear="handleSearch" />
-        <el-input v-model="query.code" placeholder="货号 / SKU" clearable style="width: 140px" @keyup.enter="handleSearch" @clear="handleSearch" />
+        <el-input v-model="query.code" placeholder="SKU" clearable style="width: 130px" @keyup.enter="handleSearch" @clear="handleSearch" />
+        <el-input v-model="query.barcode" placeholder="条形码" clearable style="width: 140px" @keyup.enter="handleSearch" @clear="handleSearch" />
         <el-select
           v-model="query.manufacturerId"
           class="brand-filter"
@@ -440,13 +498,20 @@ onMounted(() => {
             <div class="name-cell">
               <span class="pname">{{ row.name }}</span>
               <span v-if="row.code" class="pcode">{{ row.code }}</span>
+              <span v-if="row.barcode" class="pcode">条码 {{ row.barcode }}</span>
+              <span v-if="row.workName" class="pwork">
+                作品：{{ row.workName }}<template v-if="row.workTypeText"> · {{ row.workTypeText }}</template>
+              </span>
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="品牌 / 系列" width="180">
+        <el-table-column label="品牌 / 系列" width="200">
           <template #default="{ row }">
             <div class="brand-cell">
-              <el-avatar v-if="row.manufacturerLogo" :size="22" shape="square" :src="row.manufacturerLogo" />
+              <!-- 厂牌 Logo 用固定比例的长方形缩略图：contain 完整显示，不裁切横版 Logo -->
+              <span v-if="row.manufacturerLogo" class="brand-logo">
+                <img :src="row.manufacturerLogo" :alt="row.brand || '厂商 Logo'" />
+              </span>
               <div class="sub-cell">
                 <span>{{ row.brand || '—' }}</span>
                 <span class="muted">{{ row.series || '—' }}</span>
@@ -516,37 +581,72 @@ onMounted(() => {
         </el-form-item>
         <el-row :gutter="12">
           <el-col :span="12">
-            <el-form-item label="货号 / SKU">
-              <el-input v-model="form.code" placeholder="选填，填写后不可重复" maxlength="50" />
+            <el-form-item label="SKU 编码">
+              <el-input
+                v-model="form.code"
+                :placeholder="isEdit ? '留空则沿用原编码' : '留空由系统自动生成'"
+                maxlength="50"
+                clearable
+              />
+              <div class="form-tip">
+                {{ isEdit ? '系统唯一标识；留空不会清空，沿用原编码' : '系统内唯一标识；留空自动生成 FP000001 起的流水号' }}
+              </div>
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="品牌">
-              <el-select
-                v-model="form.manufacturerId"
-                placeholder="选择厂商"
-                clearable
-                filterable
-                style="width: 100%"
-                @change="handleManufacturerChange"
-              >
-                <el-option
-                  v-for="m in formManufacturerOptions"
-                  :key="m.id"
-                  :label="m.name"
-                  :value="m.id"
-                >
-                  <span class="opt-row">
-                    <el-avatar v-if="m.logo" :size="18" shape="square" :src="m.logo" />
-                    <span>{{ m.name }}</span>
-                    <span v-if="m.country" class="opt-country">{{ m.country }}</span>
-                  </span>
-                </el-option>
-              </el-select>
-              <div class="form-tip">选项来自厂商目录，厂商改名后商品品牌自动同步</div>
+            <el-form-item label="条形码">
+              <el-input v-model="form.barcode" placeholder="选填，如 4573346123456" maxlength="50" clearable />
+              <div class="form-tip">品类条码（EAN/UPC），可留空；同类商品可共用</div>
             </el-form-item>
           </el-col>
         </el-row>
+        <el-form-item label="品牌">
+          <el-select
+            v-model="form.manufacturerId"
+            placeholder="选择厂商"
+            clearable
+            filterable
+            style="width: 100%"
+            @change="handleManufacturerChange"
+          >
+            <el-option
+              v-for="m in formManufacturerOptions"
+              :key="m.id"
+              :label="m.name"
+              :value="m.id"
+            >
+              <span class="opt-row">
+                <span v-if="m.logo" class="brand-logo brand-logo--sm">
+                  <img :src="m.logo" :alt="m.name" />
+                </span>
+                <span>{{ m.name }}</span>
+                <span v-if="m.country" class="opt-country">{{ m.country }}</span>
+              </span>
+            </el-option>
+          </el-select>
+          <div class="form-tip">选项来自厂商目录，厂商改名后商品品牌自动同步</div>
+        </el-form-item>
+        <el-form-item label="作品来自">
+          <el-select
+            v-model="form.workId"
+            placeholder="选择作品，可搜作品名 / 原名"
+            clearable
+            filterable
+            remote
+            :remote-method="loadWorkOptions"
+            :loading="workLoading"
+            style="width: 100%"
+          >
+            <el-option v-for="w in formWorkOptions" :key="w.id" :label="w.name" :value="w.id">
+              <span class="opt-row">
+                <span>{{ w.name }}</span>
+                <span v-if="w.workTypeText" class="opt-tag">{{ w.workTypeText }}</span>
+                <span v-if="w.releaseYear" class="opt-country">{{ w.releaseYear }}</span>
+              </span>
+            </el-option>
+          </el-select>
+          <div class="form-tip">选项来自「目录维护 → 作品目录及维护」，作品改名后这里自动同步</div>
+        </el-form-item>
         <el-row :gutter="12">
           <el-col :span="12">
             <el-form-item label="系列">
@@ -734,6 +834,11 @@ onMounted(() => {
   color: #909399;
 }
 
+.pwork {
+  font-size: 12px;
+  color: #a8abb2;
+}
+
 .sub-cell {
   display: flex;
   flex-direction: column;
@@ -746,6 +851,38 @@ onMounted(() => {
   gap: 8px;
 }
 
+/*
+ * 厂牌 Logo 缩略图：固定长方形（宽 > 高），白底细边框。
+ * 用 contain 而不是 cover —— 厂牌 Logo 多为横版，cover 会把两侧裁掉只剩中间一截。
+ */
+.brand-logo {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 24px;
+  padding: 2px;
+  background: #fff;
+  border: 1px solid #ebeef5;
+  border-radius: 3px;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.brand-logo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.brand-logo--sm {
+  width: 30px;
+  height: 20px;
+  padding: 1px;
+}
+
 .opt-row {
   display: flex;
   align-items: center;
@@ -756,6 +893,15 @@ onMounted(() => {
   margin-left: auto;
   font-size: 12px;
   color: #a8abb2;
+}
+
+.opt-tag {
+  font-size: 11px;
+  color: #409eff;
+  background: #ecf5ff;
+  border-radius: 9px;
+  padding: 0 6px;
+  line-height: 16px;
 }
 
 .muted {

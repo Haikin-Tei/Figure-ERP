@@ -32,6 +32,11 @@ CREATE TABLE IF NOT EXISTS `sys_user`
     `password`       varchar(100) NOT NULL COMMENT '密码（BCrypt 哈希，非明文）',
     `role`           varchar(20)  NOT NULL COMMENT '角色（必填）：ADMIN管理员 GM总经理 / 财务、销售、物流、人事各自主管与专员 / MANAGER主管(旧) STAFF员工(旧)，取值见 UserRole 枚举',
     `avatar`         varchar(255)          DEFAULT NULL COMMENT '头像地址',
+    `gender`         varchar(10)           DEFAULT NULL COMMENT '性别：MALE男 FEMALE女 UNKNOWN未知；明文可见',
+    `birth_date`     date                  DEFAULT NULL COMMENT '出生日期；明文可见',
+    `id_card`        varchar(32)           DEFAULT NULL COMMENT '身份证号（明文入库，出参按权限掩码：仅管理级可见完整）',
+    `native_place`   varchar(100)          DEFAULT NULL COMMENT '籍贯；明文可见',
+    `household_address` varchar(300)       DEFAULT NULL COMMENT '户籍地址；明文可见',
     `intro`          varchar(500)          DEFAULT NULL COMMENT '员工介绍',
     `remark`         varchar(500)          DEFAULT NULL COMMENT '备注',
     `status`         tinyint      NOT NULL DEFAULT 1 COMMENT '状态：1启用 0停用',
@@ -45,6 +50,43 @@ CREATE TABLE IF NOT EXISTS `sys_user`
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_general_ci COMMENT ='系统用户（员工）';
+
+-- ------------------------------------------------------------
+-- 员工信息变更单
+-- 一条记录 = 人事专员提交的一次员工档案修改申请。
+--   提交后原员工档案不动；人事主管审批通过才把 after_data 写回 sys_user。
+--   驳回 / 撤销都不留改动，只保留单据痕迹。
+--   before_data / after_data 存整份可编辑字段的 JSON 快照（含身份证号明文），
+--   出参时按当前登录人权限对身份证号做掩码，人事岗拿不到明文。
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `sys_user_change`
+(
+    `id`              bigint       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `change_no`       varchar(32)  NOT NULL COMMENT '变更单号：UPC+yyyyMMdd+4位',
+    `target_user_id`  bigint       NOT NULL COMMENT '被修改的员工 sys_user.id',
+    `target_name`     varchar(50)           DEFAULT NULL COMMENT '被修改员工姓名快照（列表展示用）',
+    `applicant_id`    bigint       NOT NULL COMMENT '提交人 sys_user.id',
+    `applicant_name`  varchar(50)           DEFAULT NULL COMMENT '提交人姓名快照',
+    `status`          varchar(2)   NOT NULL DEFAULT 'P' COMMENT '状态：P待审批 A已通过 R已驳回 C已撤销',
+    `before_data`     text         NOT NULL COMMENT '提交前员工可编辑字段快照（JSON）',
+    `after_data`      text         NOT NULL COMMENT '申请修改后的字段快照（JSON）',
+    `reason`          varchar(500)          DEFAULT NULL COMMENT '申请事由',
+    `approver_id`     bigint                DEFAULT NULL COMMENT '审批人 sys_user.id',
+    `approver_name`   varchar(50)           DEFAULT NULL COMMENT '审批人姓名快照',
+    `approve_remark`  varchar(500)          DEFAULT NULL COMMENT '审批意见',
+    `apply_time`      datetime              DEFAULT NULL COMMENT '提交时间',
+    `approve_time`    datetime              DEFAULT NULL COMMENT '审批时间',
+    `create_time`     datetime              DEFAULT NULL COMMENT '创建时间',
+    `update_time`     datetime              DEFAULT NULL COMMENT '更新时间',
+    `deleted`         tinyint      NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_change_no` (`change_no`),
+    KEY `idx_status_apply` (`status`, `apply_time`),
+    KEY `idx_target_user` (`target_user_id`),
+    KEY `idx_applicant` (`applicant_id`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT ='员工信息变更单（专员申请，人事主管审批）';
 
 -- ------------------------------------------------------------
 -- 物流价格
@@ -89,6 +131,194 @@ CREATE TABLE IF NOT EXISTS `logistics_price`
   COLLATE = utf8mb4_general_ci COMMENT ='物流价格（首重+续重）';
 
 -- ------------------------------------------------------------
+-- 物流价格变更单（审批流主表）
+-- 一次提交 = 一张变更单，单里可以有多条价格改动（批量设置全国价就是 34 条）。
+--
+-- 为什么单独建表而不是给 logistics_price 加个「待审批状态」：
+--   1) 批量设置一次改 34 条，按条审批会刷出 34 条待办，审批人无法判断这是不是同一次调整；
+--   2) 变更期间的旧价与变更后的新价必须同时存在，否则驳回时没有依据可以还原；
+--   3) 变更单是「谁提的、谁审的、为什么」的留痕载体，价格表本身不该混入流程字段。
+--
+-- 审批层级（required_level）：
+--   1 物流专员提交 → 2，由物流主管或管理级审批；
+--   2 物流主管提交 → 3，由管理级审批；
+--   3 管理级提交   → 3，由另一名管理级审批（申请人不能审自己的单）。
+--
+-- 状态沿用 ApplyStatus：P 待审批 / A 已通过 / R 已驳回 / C 已撤销。
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `logistics_price_change`
+(
+    `id`                 bigint       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `change_no`          varchar(30)  NOT NULL COMMENT '变更单号：LPC + yyyyMMdd + 4 位序号',
+    `change_type`        char(1)      NOT NULL COMMENT '变更类型：S单条新增 U单条修改 D单条删除 T启停 B批量设置',
+    `supplier_code`      varchar(20)           DEFAULT NULL COMMENT '涉及的物流供应商（批量与单条都有值）',
+    `origin_province`    varchar(30)           DEFAULT NULL COMMENT '出发地-省，用于列表摘要',
+    `origin_city`        varchar(30)           DEFAULT NULL COMMENT '出发地-市',
+    `origin_district`    varchar(30)           DEFAULT NULL COMMENT '出发地-区/县',
+    `item_count`         int          NOT NULL DEFAULT 0 COMMENT '明细条数',
+    `title`              varchar(200)          DEFAULT NULL COMMENT '摘要：如「顺丰速运 · 上海市 → 全国 34 条」',
+    `reason`             varchar(255)          DEFAULT NULL COMMENT '提交说明 / 变更原因',
+    `status`             char(1)      NOT NULL DEFAULT 'P' COMMENT 'P待审批 A已通过 R已驳回 C已撤销',
+    `required_level`     int          NOT NULL COMMENT '需要的审批层级：2 物流主管 / 3 管理级',
+    `apply_user_id`      bigint       NOT NULL COMMENT '申请人，sys_user.id',
+    `apply_user_name`    varchar(50)           DEFAULT NULL COMMENT '申请人姓名快照',
+    `apply_role`         varchar(30)           DEFAULT NULL COMMENT '申请人角色编码快照',
+    `apply_time`         datetime              DEFAULT NULL COMMENT '提交时间',
+    `approve_user_id`    bigint                DEFAULT NULL COMMENT '审批人，sys_user.id',
+    `approve_user_name`  varchar(50)           DEFAULT NULL COMMENT '审批人姓名快照',
+    `approve_time`       datetime              DEFAULT NULL COMMENT '审批时间',
+    `approve_remark`     varchar(255)          DEFAULT NULL COMMENT '审批意见 / 驳回原因',
+    `create_time`        datetime              DEFAULT NULL COMMENT '创建时间',
+    `update_time`        datetime              DEFAULT NULL COMMENT '更新时间',
+    `deleted`            tinyint      NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
+    PRIMARY KEY (`id`),
+    KEY `idx_change_no` (`change_no`),
+    KEY `idx_status_apply` (`status`, `apply_time`),
+    KEY `idx_apply_user` (`apply_user_id`),
+    KEY `idx_supplier_code` (`supplier_code`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT ='物流价格变更单（审批流）';
+
+-- ------------------------------------------------------------
+-- 物流价格变更明细
+-- 一行 = 一条价格的改动。before_* 存提交那一刻的旧值，
+-- 驳回 / 撤销时按它把 logistics_price 还原，详情页也用它显示「12.00 → 15.00」。
+--
+-- action：
+--   CREATE 新增（price_id 为空）
+--   UPDATE 修改（price_id 有值）
+--   DELETE 删除（审批通过才真正逻辑删除）
+--   STATUS 启用/停用（只改 status）
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `logistics_price_change_item`
+(
+    `id`                    bigint         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `change_id`             bigint         NOT NULL COMMENT '所属变更单 logistics_price_change.id',
+    `price_id`              bigint                  DEFAULT NULL COMMENT '目标价格 logistics_price.id；新增时为空',
+    `action`                varchar(6)     NOT NULL COMMENT 'CREATE新增 UPDATE修改 DELETE删除 STATUS启停',
+    `supplier_code`         varchar(20)    NOT NULL COMMENT '物流供应商编码',
+    `origin_province`       varchar(30)    NOT NULL COMMENT '出发地-省',
+    `origin_city`           varchar(30)    NOT NULL COMMENT '出发地-市',
+    `origin_district`       varchar(30)             DEFAULT NULL COMMENT '出发地-区/县',
+    `dest_province`         varchar(30)    NOT NULL COMMENT '目的地-省',
+    `dest_city`             varchar(30)             DEFAULT NULL COMMENT '目的地-市，空表示全省统一价',
+    `first_weight`          decimal(6, 2)           DEFAULT NULL COMMENT '变更后首重重量 kg',
+    `first_price`           decimal(8, 2)           DEFAULT NULL COMMENT '变更后首重价',
+    `additional_weight`     decimal(6, 2)           DEFAULT NULL COMMENT '变更后续重单位 kg',
+    `additional_price`      decimal(8, 2)           DEFAULT NULL COMMENT '变更后续重单价',
+    `estimated_days`        int                     DEFAULT NULL COMMENT '变更后时效（天）',
+    `status`                tinyint                 DEFAULT NULL COMMENT '变更后状态：1启用 0停用',
+    `remark`                varchar(255)            DEFAULT NULL COMMENT '变更后备注',
+    `before_first_weight`   decimal(6, 2)           DEFAULT NULL COMMENT '变更前首重重量 kg',
+    `before_first_price`    decimal(8, 2)           DEFAULT NULL COMMENT '变更前首重价',
+    `before_additional_weight` decimal(6, 2)        DEFAULT NULL COMMENT '变更前续重单位 kg',
+    `before_additional_price`  decimal(8, 2)        DEFAULT NULL COMMENT '变更前续重单价',
+    `before_estimated_days` int                     DEFAULT NULL COMMENT '变更前时效（天）',
+    `before_status`         tinyint                 DEFAULT NULL COMMENT '变更前状态，驳回/撤销时据此还原',
+    `before_remark`         varchar(255)            DEFAULT NULL COMMENT '变更前备注',
+    `before_dest_province`  varchar(30)             DEFAULT NULL COMMENT '变更前目的地-省，用于判断「只改了目的地」也算有效变更',
+    `before_dest_city`      varchar(30)             DEFAULT NULL COMMENT '变更前目的地-市',
+    `create_time`           datetime                DEFAULT NULL COMMENT '创建时间',
+    `update_time`           datetime                DEFAULT NULL COMMENT '更新时间',
+    `deleted`               tinyint        NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
+    PRIMARY KEY (`id`),
+    KEY `idx_change_id` (`change_id`),
+    KEY `idx_price_id` (`price_id`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT ='物流价格变更明细';
+
+-- ------------------------------------------------------------
+-- 物流单（菜单：物流管理 → 物流单列表）
+-- 一条记录 = 一次发货：把若干手办从发货地寄到收货地。
+--
+-- 为什么单独立表，不复用 inbound_order / transfer_order：
+--   出入库单管的是「库存增减」，物流单管的是「包裹在路上的状态」。
+--   一张出库单可能拆成多个包裹，一个包裹也可能合并多张出库单的货，
+--   两者是多对多关系，硬塞进出入库单会让「库存」和「运输」两种事实互相打架。
+--   这张表只记录运输事实，不碰库存。
+--
+-- status 状态流转（单向，不可回退）：
+--   C 已创建 → T 运输中 → A 已到达（终态）
+--   C / T → X 已取消（终态）
+--   发货时写 ship_time，到达时写 arrive_time；A / X 之后不允许再改单。
+--
+-- total_quantity / total_weight 由后端按明细重算，前端传什么都不认：
+--   件数 = Σ 明细数量，重量 = Σ 明细数量 × 商品带盒重量。
+--
+-- 单号 order_no：LO + yyyyMMdd + 4 位序号（同一天从 0001 起，撞号往后找）。
+--   本表逻辑删除，不建 UNIQUE，唯一性由 LogisticsOrderService 校验。
+-- 运单号 waybill_no 是快递公司给的号，手填，可空（下单时还没出单号的情况很常见）。
+--
+-- 明细表在下一段；product_id 引用 figure_product.id，这里不建外键（与项目其他表一致）。
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `logistics_order`
+(
+    `id`              bigint         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `order_no`        varchar(30)    NOT NULL COMMENT '物流单号：LO + yyyyMMdd + 4 位序号，未删除记录中唯一',
+    `supplier_code`   varchar(20)             DEFAULT NULL COMMENT '物流供应商编码，见 LogisticsSupplier 枚举',
+    `waybill_no`      varchar(50)             DEFAULT NULL COMMENT '快递运单号，手填，可空',
+    `status`          char(1)        NOT NULL DEFAULT 'C' COMMENT '状态：C已创建 T运输中 A已到达 X已取消',
+    `origin_province` varchar(30)    NOT NULL DEFAULT '上海市' COMMENT '发货地-省',
+    `origin_city`     varchar(30)    NOT NULL DEFAULT '上海市' COMMENT '发货地-市',
+    `origin_district` varchar(30)             DEFAULT NULL COMMENT '发货地-区/县',
+    `dest_province`   varchar(30)    NOT NULL COMMENT '收货地-省',
+    `dest_city`       varchar(30)             DEFAULT NULL COMMENT '收货地-市',
+    `dest_district`   varchar(30)             DEFAULT NULL COMMENT '收货地-区/县',
+    `dest_address`    varchar(255)            DEFAULT NULL COMMENT '详细收货地址（街道、门牌）',
+    `receiver_name`   varchar(50)             DEFAULT NULL COMMENT '收件人姓名',
+    `receiver_phone`  varchar(30)             DEFAULT NULL COMMENT '收件人电话',
+    `total_quantity`  int            NOT NULL DEFAULT 0 COMMENT '件数合计，后端按明细重算',
+    `total_weight`    int            NOT NULL DEFAULT 0 COMMENT '重量合计（g），后端按明细「数量 × 带盒重量」重算',
+    `freight_amount`  decimal(10, 2)          DEFAULT NULL COMMENT '运费（元），可空；实际以物流账单为准',
+    `ship_time`       datetime                DEFAULT NULL COMMENT '发货时间：C → T 时写入',
+    `arrive_time`     datetime                DEFAULT NULL COMMENT '到达时间：T → A 时写入',
+    `operator`        varchar(50)             DEFAULT NULL COMMENT '经办人姓名，默认取当前登录用户',
+    `remark`          varchar(500)            DEFAULT NULL COMMENT '备注',
+    `create_time`     datetime                DEFAULT NULL COMMENT '创建时间',
+    `update_time`     datetime                DEFAULT NULL COMMENT '更新时间',
+    `deleted`         tinyint        NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
+    PRIMARY KEY (`id`),
+    KEY `idx_order_no` (`order_no`),
+    KEY `idx_waybill_no` (`waybill_no`),
+    KEY `idx_status_create` (`status`, `create_time`),
+    KEY `idx_supplier_code` (`supplier_code`),
+    KEY `idx_dest` (`dest_province`, `dest_city`),
+    KEY `idx_ship_time` (`ship_time`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT ='物流单（发货运输单）';
+
+-- ------------------------------------------------------------
+-- 物流单明细（一行 = 一款手办 + 数量）
+-- logistics_id 关联 logistics_order.id；明细随单保存，编辑时先删后插（同一事务内）。
+-- product_id 指向 figure_product.id；product_name / product_code / unit_weight 是下单时的快照：
+--   商品后来改名，历史物流单仍显示发货时的名字；商品被删也不影响历史单。
+-- unit_weight 存「单件带盒重量（g）」，重量合计 = Σ quantity × unit_weight。
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `logistics_order_item`
+(
+    `id`           bigint       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `logistics_id` bigint       NOT NULL COMMENT '所属物流单，logistics_order.id',
+    `product_id`   bigint       NOT NULL COMMENT '手办商品，figure_product.id',
+    `product_name` varchar(200) NOT NULL COMMENT '手办名称快照',
+    `product_code` varchar(50)           DEFAULT NULL COMMENT '货号快照',
+    `quantity`     int          NOT NULL COMMENT '件数，必须大于 0',
+    `unit_weight`  int          NOT NULL DEFAULT 0 COMMENT '单件带盒重量（g）快照',
+    `remark`       varchar(255)          DEFAULT NULL COMMENT '备注',
+    `sort_no`      int          NOT NULL DEFAULT 0 COMMENT '排序号',
+    `create_time`  datetime              DEFAULT NULL COMMENT '创建时间',
+    `update_time`  datetime              DEFAULT NULL COMMENT '更新时间',
+    `deleted`      tinyint      NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
+    PRIMARY KEY (`id`),
+    KEY `idx_logistics_id` (`logistics_id`),
+    KEY `idx_product_id` (`product_id`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT ='物流单明细';
+
+-- ------------------------------------------------------------
 -- 手办商品（档案 / 主数据）
 -- 一条记录 = 一个手办商品（含图片、长宽高、带盒重量等档案信息）。
 --
@@ -102,11 +332,13 @@ CREATE TABLE IF NOT EXISTS `figure_product`
 (
     `id`              bigint        NOT NULL AUTO_INCREMENT COMMENT '主键',
     `name`            varchar(200)  NOT NULL COMMENT '商品名称（手办全称）',
-    `code`            varchar(50)            DEFAULT NULL COMMENT '货号 / SKU，可空，填写后不可与其他商品重复',
+    `code`            varchar(50)            DEFAULT NULL COMMENT 'SKU 唯一编码，留空时系统自动生成 FP000001 起；手填不可重复',
+    `barcode`         varchar(50)            DEFAULT NULL COMMENT '品类条形码（EAN/UPC），可空；同品类可共用，不设唯一',
     `manufacturer_id` bigint                 DEFAULT NULL COMMENT '厂商ID（manufacturer.id），商品品牌来源',
     `brand`           varchar(100)           DEFAULT NULL COMMENT '品牌名称快照，保存时写入厂商正式名称；老数据可能只有该列',
     `series`          varchar(100)           DEFAULT NULL COMMENT '系列，如 Nendoroid / Scale',
     `character_name`  varchar(100)           DEFAULT NULL COMMENT '角色名',
+    `work_id`         bigint                 DEFAULT NULL COMMENT 'ACG作品ID（acg_work.id），商品来自哪部作品；为空表示未关联作品目录',
     `material`        varchar(50)            DEFAULT NULL COMMENT '材质，如 PVC/ABS',
     `length_cm`       decimal(6, 1)          DEFAULT NULL COMMENT '长（cm）',
     `width_cm`        decimal(6, 1)          DEFAULT NULL COMMENT '宽（cm）',
@@ -121,7 +353,9 @@ CREATE TABLE IF NOT EXISTS `figure_product`
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_code` (`code`),
     KEY `idx_name` (`name`),
+    KEY `idx_barcode` (`barcode`),
     KEY `idx_manufacturer_id` (`manufacturer_id`),
+    KEY `idx_work_id` (`work_id`),
     KEY `idx_brand_series` (`brand`, `series`),
     KEY `idx_status` (`status`)
 ) ENGINE = InnoDB
@@ -198,55 +432,85 @@ CREATE TABLE IF NOT EXISTS `shelf`
   COLLATE = utf8mb4_general_ci COMMENT ='货架档案';
 
 -- ------------------------------------------------------------
--- 入库单（菜单：库存管理 → 入库记录）
--- 一条记录 = 一次入库业务（一张入库单），手办明细放在 inbound_item。
+-- 出入库单（菜单：库存管理 → 出入库记录）
+-- 一张单 = 一次入库或出库业务，手办明细放在 inbound_item。
+--
+-- 表名沿用 inbound_order（历史原因，改名要动 20+ 文件并迁移存量数据，收益不抵风险），
+-- 但它现在同时承载入库与出库两个方向，靠 direction 区分：
+--   direction = IN  入库：草稿（D）→ 确认入库（C，库存加）→ 作废（X，库存回退）
+--   direction = OUT 出库：保存即生效（C，库存减，没有草稿态）→ 作废（X，库存加回）
+-- 出库之所以不做草稿：报损、领用这类动作当场就要落账，两步反而容易忘了确认，
+-- 而且出库单填错可以直接作废再开一张，代价可控。
 --
 -- 为什么拆主表 + 明细：
 --   一次到货通常包含多款手办，若把「手办 + 数量」塞进主表，
 --   同一批货要么记成多条互不关联的记录，要么把商品名拼成一坨文本，无法统计单品入库量。
 --
 -- inbound_no 不建 UNIQUE：本表逻辑删除，已删单号仍占用索引，
---   唯一性由 InboundService 校验「未删除记录中单号不重复」。留空时后端按 RK + 日期 + 序号自动生成。
+--   唯一性由 InboundService 校验「未删除记录中单号不重复」。
+--   留空时入库按 RK + 日期 + 序号生成，出库按 CK + 日期 + 序号生成。
 --
--- status：D 待入库（草稿，可改可删）/ C 已入库（已确认，不可改删）/ X 已作废
--- inbound_type：P 采购入库 / R 退货入库 / T 调拨入库 / O 其他
+-- status：D 待入库（仅入库有）/ C 已入库或已出库 / X 已作废
+-- inbound_type 按方向取值：
+--   入库：P 采购 / R 退货 / T 调拨 / O 其他
+--   出库：S 销售 / D 报损 / U 领用 / A 盘点盘亏
 -- total_quantity / total_amount 是明细的合计，由后端按明细重算后写入，
 --   不接受前端传值，避免出现「列表数量和明细对不上」。
 --
--- warehouse_id 必填；shelf_id 可空，填写时必须是同仓库下的货架。
--- product_name 在明细里做了快照：手办改名或下架后，历史入库单仍显示当时的名字。
--- 初始 4 条演示单由 InboundDataInitializer 在表为空时写入，之后页面上的增删改都直接写库。
+-- warehouse_id 必填：一张单只属于一个仓库（库位 = 仓库 + 货架，跨仓库请分开开单）。
+-- shelf_id 是「整单同货架」时的快照，可空：
+--   一张单允许明细分布在不同货架（同一款手办也可能拆成两行从两个货架出），
+--   此时本列写 NULL，真正的库位在 inbound_item.shelf_id 上，库存增减按明细行定位；
+--   所有明细同货架（含全部未分配货架）时本列冗余写入该货架，方便历史报表直接读主表。
+-- product_name 在明细里做了快照：手办改名或下架后，历史单据仍显示当时的名字。
+--
+-- transfer_id：转储确认时会在本表自动生成「转储出 / 转储入」两条记录，
+--   这两条的 transfer_id 指向来源转储单，只能看不能单独改，作废要在转储页操作。
+-- 初始演示单由 InboundDataInitializer 在表为空时写入，之后页面上的增删改都直接写库。
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `inbound_order`
 (
     `id`             bigint         NOT NULL AUTO_INCREMENT COMMENT '主键',
-    `inbound_no`     varchar(50)    NOT NULL COMMENT '入库单号，如 RK202611070001，未删除记录中唯一',
-    `inbound_type`   char(1)        NOT NULL DEFAULT 'P' COMMENT '入库类型：P采购 R退货 T调拨 O其他',
-    `warehouse_id`   bigint         NOT NULL COMMENT '入库仓库，warehouse.id',
-    `shelf_id`       bigint                  DEFAULT NULL COMMENT '入库货架，shelf.id，可空；须与 warehouse_id 同仓库',
-    `supplier`       varchar(100)            DEFAULT NULL COMMENT '供应商 / 来源单位',
-    `status`         char(1)        NOT NULL DEFAULT 'D' COMMENT '状态：D待入库 C已入库 X已作废',
+    `inbound_no`     varchar(50)    NOT NULL COMMENT '单号：入库 RK…/ 出库 CK…，未删除记录中唯一',
+    `direction`      char(3)        NOT NULL DEFAULT 'IN' COMMENT '方向：IN 入库 / OUT 出库',
+    `inbound_type`   char(1)        NOT NULL DEFAULT 'P' COMMENT '入库 P采购 R退货 T调拨 O其他；出库 S销售 D报损 U领用 A盘点盘亏',
+    `warehouse_id`   bigint         NOT NULL COMMENT '仓库，warehouse.id',
+    `shelf_id`       bigint                  DEFAULT NULL COMMENT '货架，shelf.id，可空；须与 warehouse_id 同仓库',
+    `supplier`       varchar(100)            DEFAULT NULL COMMENT '供应商名称快照（仅入库使用）；选中目录后写入名称，历史单只有文本',
+    `supplier_id`    bigint                  DEFAULT NULL COMMENT '供应商 supplier.id，可空；为空表示历史自由文本或未关联',
+    `status`         char(1)        NOT NULL DEFAULT 'D' COMMENT '状态：D待入库 C已入库/已出库 X已作废',
     `total_quantity` int            NOT NULL DEFAULT 0 COMMENT '明细数量合计，后端按明细重算',
     `total_amount`   decimal(12, 2) NOT NULL DEFAULT 0.00 COMMENT '明细金额合计，后端按明细重算',
-    `inbound_time`   datetime                DEFAULT NULL COMMENT '入库时间',
+    `inbound_time`   datetime                DEFAULT NULL COMMENT '业务时间（入库时间 / 出库时间）',
     `operator`       varchar(50)             DEFAULT NULL COMMENT '经办人姓名，默认取当前登录用户',
+    `transfer_id`    bigint                  DEFAULT NULL COMMENT '来源转储单，转储自动生成的两条记录才有',
     `remark`         varchar(500)            DEFAULT NULL COMMENT '备注',
     `create_time`    datetime                DEFAULT NULL COMMENT '创建时间',
     `update_time`    datetime                DEFAULT NULL COMMENT '更新时间',
     `deleted`        tinyint        NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
     PRIMARY KEY (`id`),
     KEY `idx_inbound_no` (`inbound_no`),
+    KEY `idx_direction` (`direction`),
     KEY `idx_warehouse_id` (`warehouse_id`),
     KEY `idx_status` (`status`),
-    KEY `idx_inbound_time` (`inbound_time`)
+    KEY `idx_inbound_time` (`inbound_time`),
+    KEY `idx_transfer_id` (`transfer_id`),
+    KEY `idx_supplier_id` (`supplier_id`)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
-  COLLATE = utf8mb4_general_ci COMMENT ='入库单';
+  COLLATE = utf8mb4_general_ci COMMENT ='出入库单';
 
 -- ------------------------------------------------------------
--- 入库单明细（一行 = 一款手办 + 数量 + 单价）
+-- 入库单明细（一行 = 一款手办 + 所在货架 + 数量 + 单价）
 -- inbound_id 关联 inbound_order.id；明细随单保存，编辑时先删后插（同一事务内）。
 -- product_id 指向 figure_product.id；product_name / product_code 是下单时的快照。
+--
+-- shelf_id 是「这一行货的货架」，不是表头字段的副本：
+--   同一个仓库里，同一款手办可能分布在多个货架，出库时要从不同货架各扣一部分，
+--   一张单因此可能出现两行「同一款手办 + 不同货架」。库存增减按 (product_id, shelf_id) 定位。
+--   可为空：老数据或「未分配货架」那一层库存没有货架，扣减时按仓库 + 空货架组合处理。
+--   inbound_order.shelf_id 同时保留，作为「整单同货架」时的冗余快照（多货架时写 NULL），
+--   历史报表与转储台账仍然可以直接读主表，不用回查明细。
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `inbound_item`
 (
@@ -255,6 +519,7 @@ CREATE TABLE IF NOT EXISTS `inbound_item`
     `product_id`   bigint         NOT NULL COMMENT '手办商品，figure_product.id',
     `product_name` varchar(200)   NOT NULL COMMENT '手办名称快照',
     `product_code` varchar(50)             DEFAULT NULL COMMENT '货号快照',
+    `shelf_id`     bigint                  DEFAULT NULL COMMENT '本行库存所在货架，shelf.id；空表示未分配货架那一层',
     `quantity`     int            NOT NULL COMMENT '入库数量，必须大于 0',
     `unit_price`   decimal(10, 2)          DEFAULT NULL COMMENT '单价（元）',
     `amount`       decimal(12, 2) NOT NULL DEFAULT 0.00 COMMENT '小计金额 = 数量 × 单价，后端计算',
@@ -265,10 +530,84 @@ CREATE TABLE IF NOT EXISTS `inbound_item`
     `deleted`      tinyint        NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
     PRIMARY KEY (`id`),
     KEY `idx_inbound_id` (`inbound_id`),
-    KEY `idx_product_id` (`product_id`)
+    KEY `idx_product_id` (`product_id`),
+    KEY `idx_shelf_id` (`shelf_id`)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_general_ci COMMENT ='入库单明细';
+
+-- ------------------------------------------------------------
+-- 转储单（菜单：库存管理 → 转储）
+-- 一条记录 = 一次库位之间的库存转移：源库位减、目标库位加，库存总量不变。
+--
+-- 为什么单独立表，不复用 inbound_order：
+--   转储不是「进」也不是「出」，它有源和目标两组库位，用出入库单表达不了；
+--   硬塞进去就得加 from_/to_ 两套字段，让入库单也背上一半永远用不到的空列。
+--   这里单独存，转储确认时再往 inbound_order 里补两条只读记录（转储出 / 转储入），
+--   这样「出入库记录」页仍然一屏看到全部库存变动，不用跨页拼数据。
+--
+-- 典型场景：上海库某件手办破损 → 转到上海退货库；或上海库往外地仓调货。
+--
+-- status：C 已转储（保存即生效）/ X 已作废（作废时按明细反向回滚两端库存）
+-- 与出库一样不做草稿：转储是对已知库存的操作，当场生效才有意义。
+--
+-- transfer_no 不建 UNIQUE（本表逻辑删除），唯一性由 TransferService 校验。
+-- 单号格式 ZZ + yyyyMMdd + 4 位序号。
+-- total_cost 按源库位的加权均价结转，作废回退时按同一金额冲销，两端账能对上。
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `transfer_order`
+(
+    `id`                bigint         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `transfer_no`       varchar(50)    NOT NULL COMMENT '转储单号，如 ZZ202611100001',
+    `from_warehouse_id` bigint         NOT NULL COMMENT '源仓库，warehouse.id',
+    `from_shelf_id`     bigint                  DEFAULT NULL COMMENT '源货架，shelf.id，可空',
+    `to_warehouse_id`   bigint         NOT NULL COMMENT '目标仓库，warehouse.id',
+    `to_shelf_id`       bigint                  DEFAULT NULL COMMENT '目标货架，shelf.id，可空',
+    `status`            char(1)        NOT NULL DEFAULT 'C' COMMENT '状态：C已转储 X已作废',
+    `total_quantity`    int            NOT NULL DEFAULT 0 COMMENT '明细件数合计，后端重算',
+    `total_cost`        decimal(14, 2) NOT NULL DEFAULT 0.00 COMMENT '明细成本合计，按源库位均价结转',
+    `transfer_time`     datetime                DEFAULT NULL COMMENT '转储时间',
+    `operator`          varchar(50)             DEFAULT NULL COMMENT '经办人',
+    `remark`            varchar(500)            DEFAULT NULL COMMENT '备注，如破损原因',
+    `create_time`       datetime                DEFAULT NULL COMMENT '创建时间',
+    `update_time`       datetime                DEFAULT NULL COMMENT '更新时间',
+    `deleted`           tinyint        NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
+    PRIMARY KEY (`id`),
+    KEY `idx_transfer_no` (`transfer_no`),
+    KEY `idx_from_warehouse_id` (`from_warehouse_id`),
+    KEY `idx_to_warehouse_id` (`to_warehouse_id`),
+    KEY `idx_transfer_time` (`transfer_time`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT ='转储单';
+
+-- ------------------------------------------------------------
+-- 转储单明细（一行 = 一款手办 + 数量 + 结转成本）
+-- transfer_id 关联 transfer_order.id；明细随单保存，编辑时先删后插（同一事务内）。
+-- unit_cost 是源库位当时的加权均价，由后端算好后写死：
+--   作废回退时按这个金额冲销，不能回算当前均价（后来入库过，均价已经变了）。
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `transfer_item`
+(
+    `id`           bigint         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `transfer_id`  bigint         NOT NULL COMMENT '所属转储单，transfer_order.id',
+    `product_id`   bigint         NOT NULL COMMENT '手办商品，figure_product.id',
+    `product_name` varchar(200)   NOT NULL COMMENT '手办名称快照',
+    `product_code` varchar(50)            DEFAULT NULL COMMENT '货号快照',
+    `quantity`     int            NOT NULL COMMENT '转储数量，必须大于 0',
+    `unit_cost`    decimal(10, 2)         DEFAULT NULL COMMENT '结转单位成本（源库位均价）',
+    `amount`       decimal(12, 2) NOT NULL DEFAULT 0.00 COMMENT '小计成本 = 数量 × 单位成本，后端计算',
+    `remark`       varchar(255)           DEFAULT NULL COMMENT '备注',
+    `sort_no`      int            NOT NULL DEFAULT 0 COMMENT '排序号',
+    `create_time`  datetime                DEFAULT NULL COMMENT '创建时间',
+    `update_time`  datetime                DEFAULT NULL COMMENT '更新时间',
+    `deleted`      tinyint        NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
+    PRIMARY KEY (`id`),
+    KEY `idx_transfer_id` (`transfer_id`),
+    KEY `idx_product_id` (`product_id`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT ='转储单明细';
 
 -- ------------------------------------------------------------
 -- 库存（菜单：库存管理 → 手办列表）
@@ -612,3 +951,110 @@ CREATE TABLE IF NOT EXISTS `overtime_apply`
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_general_ci COMMENT ='员工加班申请';
+
+-- ------------------------------------------------------------
+-- 供应商档案（目录维护 → 供应商目录维护）
+-- 一条记录 = 一个进货渠道：从哪家进的货、谁来对接、货是从平台还是门店买的。
+--
+-- type 四类（见 SupplierType）：
+--   C 企业合作 / I 个人商户 / P 电商平台 / S 线下门店
+-- 拆这四类的实际意义：企业走合同与发票，个人商户多数只有微信，
+--   平台和门店是一次性渠道、难复购，所以后两类额外要求填购买地点。
+--
+-- 地址为什么拆成「省 / 市 / 区县 + 详细地址」：
+--   脱敏规则要求「只显示到区县」。拆开存可以直接取前三段，
+--   塞在一个字段里就得靠正则猜行政区划，遇到「XX市YY区ZZ路」这种写法必然猜错。
+--
+-- buyer_id / buyer_name：责任人 = 实际经手买这批货的人。
+--   buyer_name 存快照，用户改名、调岗或离职后，历史记录仍显示当时的名字。
+--   责任人在列表里对本人可见明文（自己录入的自己能看全），其他人按脱敏规则处理。
+--
+-- name 不建 UNIQUE：本表逻辑删除，已删记录仍占用唯一索引，用户改错后想重建同名记录会失败。
+--   唯一性由 SupplierService 校验「未删除记录中名称不重复」。
+--
+-- status：1 启用 / 0 停用。停用后不出现在入库单的供应商下拉里，但档案保留、列表可查。
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `supplier`
+(
+    `id`                  bigint       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `name`                varchar(120) NOT NULL COMMENT '名称：企业全称 / 个体户或店名 / 平台店铺名',
+    `type`                char(1)      NOT NULL COMMENT '渠道类型：C企业合作 I个人商户 P电商平台 S线下门店',
+    `platform`            varchar(8)            DEFAULT NULL COMMENT '电商平台：PDD拼多多 DY抖音 TB淘宝 TM天猫 XY闲鱼 OTHER其他，仅 type=P',
+    `shop_name`           varchar(120)          DEFAULT NULL COMMENT '平台店铺名，仅 type=P',
+    `purchase_place`      varchar(200)          DEFAULT NULL COMMENT '购买地点：商场 / 门店 / 展会等，type=P 或 S 时填写',
+    `buyer_id`            bigint                DEFAULT NULL COMMENT '责任人（实际经手购买的人）sys_user.id',
+    `buyer_name`          varchar(60)           DEFAULT NULL COMMENT '责任人姓名快照',
+    `contact_name`        varchar(60)           DEFAULT NULL COMMENT '对方联系人',
+    `contact_phone`       varchar(30)           DEFAULT NULL COMMENT '联系电话',
+    `province`            varchar(50)           DEFAULT NULL COMMENT '省 / 直辖市',
+    `city`                varchar(50)           DEFAULT NULL COMMENT '市',
+    `district`            varchar(50)           DEFAULT NULL COMMENT '区 / 县',
+    `address`             varchar(200)          DEFAULT NULL COMMENT '详细地址（门牌），脱敏时对普通员工隐藏',
+    `tax_no`              varchar(50)           DEFAULT NULL COMMENT '纳税人识别号，仅企业合作可能需要',
+    `remark`              varchar(500)          DEFAULT NULL COMMENT '备注',
+    `status`              tinyint      NOT NULL DEFAULT 1 COMMENT '状态：1启用 0停用',
+    `create_time`         datetime              DEFAULT NULL COMMENT '创建时间',
+    `update_time`         datetime              DEFAULT NULL COMMENT '更新时间',
+    `deleted`             tinyint      NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
+    PRIMARY KEY (`id`),
+    KEY `idx_name` (`name`),
+    KEY `idx_type` (`type`),
+    KEY `idx_platform` (`platform`),
+    KEY `idx_buyer` (`buyer_id`),
+    KEY `idx_status` (`status`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT ='供应商 / 进货渠道档案';
+
+
+-- ------------------------------------------------------------
+-- 增量变更（对已经建好的库需要手工执行一次；新库由上面的建表语句直接包含）
+--
+-- v2.8：入库单关联供应商目录
+--   旧的 supplier 文本列保留不动，作为名称快照；
+--   supplier_id 指向 supplier.id，历史单据为 NULL，页面照常显示文本名。
+--   重复执行会报「Duplicate column」，说明已经加过了，忽略即可。
+-- ------------------------------------------------------------
+-- ALTER TABLE `inbound_order`
+--     ADD COLUMN `supplier_id` bigint DEFAULT NULL COMMENT '供应商 supplier.id，可空' AFTER `supplier`,
+--     ADD COLUMN INDEX `idx_supplier_id` (`supplier_id`);
+
+-- ------------------------------------------------------------
+-- v2.10：商品新增「作品来自」（关联目录维护 → 作品目录及维护）
+--   可空：老商品没有关联作品，不强制回填；作品名不落快照，出参时按 work_id 回查 acg_work。
+--   重复执行会报「Duplicate column」，说明已经加过了，忽略即可。
+-- ------------------------------------------------------------
+-- ALTER TABLE `figure_product`
+--     ADD COLUMN `work_id` bigint DEFAULT NULL COMMENT 'ACG作品ID（acg_work.id），商品来自哪部作品；为空表示未关联作品目录' AFTER `character_name`,
+--     ADD COLUMN INDEX `idx_work_id` (`work_id`);
+
+-- ------------------------------------------------------------
+-- v2.12：员工隐私字段 + 变更单
+--   隐私字段全部可空，老员工不强制回填；身份证号明文入库、出参按权限掩码。
+--   新建的 sys_user_change 表由上面的 CREATE TABLE 直接创建，老库需手工执行。
+--   重复执行会报「Duplicate column」，说明已经加过了，忽略即可。
+-- ------------------------------------------------------------
+-- ALTER TABLE `sys_user`
+--     ADD COLUMN `gender` varchar(10) DEFAULT NULL COMMENT '性别：MALE男 FEMALE女 UNKNOWN未知' AFTER `avatar`,
+--     ADD COLUMN `birth_date` date DEFAULT NULL COMMENT '出生日期',
+--     ADD COLUMN `id_card` varchar(32) DEFAULT NULL COMMENT '身份证号（明文入库，出参按权限掩码）',
+--     ADD COLUMN `native_place` varchar(100) DEFAULT NULL COMMENT '籍贯',
+--     ADD COLUMN `household_address` varchar(300) DEFAULT NULL COMMENT '户籍地址';
+
+-- ------------------------------------------------------------
+-- v2.16：商品新增「条形码」，并把 SKU 收敛为系统唯一标识
+--
+--   barcode：品类条形码（EAN-13 / UPC-A），可空。
+--     不设唯一索引 —— 同一品类的不同商品可共用同一个码，且允许先录码后补型号。
+--
+--   code（SKU）：列不变，语义变化如下
+--     新增商品时留空 → 后端自动生成 FP000001 起的流水号；
+--     编辑商品时留空 → 沿用库里原值，不会把唯一标识清空；
+--     手填仍受 uk_code 唯一约束。
+--     历史上为空的 SKU 由 ProductSkuBackfillRunner 在启动时补齐，无需手工 UPDATE。
+--
+--   重复执行会报「Duplicate column」，说明已经加过了，忽略即可。
+-- ------------------------------------------------------------
+-- ALTER TABLE `figure_product`
+--     ADD COLUMN `barcode` varchar(50) DEFAULT NULL COMMENT '品类条形码（EAN/UPC），可空；同品类可共用，不设唯一' AFTER `code`,
+--     ADD INDEX `idx_barcode` (`barcode`);

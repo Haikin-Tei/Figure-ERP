@@ -48,10 +48,21 @@ const routes = [
         meta: { title: '手办列表', icon: 'Goods' }
       },
       {
+        path: 'record',
+        name: 'StockRecord',
+        component: () => import('@/views/stock/StockRecord.vue'),
+        meta: { title: '出入库记录', icon: 'Document' }
+      },
+      // 老地址兼容：消息中心 / 收藏里存的历史链接还是 /stock/inbound
+      {
         path: 'inbound',
-        name: 'InboundRecord',
-        component: () => import('@/views/stock/InboundRecord.vue'),
-        meta: { title: '入库记录', icon: 'Document' }
+        redirect: '/stock/record'
+      },
+      {
+        path: 'transfer',
+        name: 'StockTransfer',
+        component: () => import('@/views/stock/Transfer.vue'),
+        meta: { title: '转储', icon: 'Sort' }
       },
       // --- 新增：货架管理路由 ---
       {
@@ -74,15 +85,28 @@ const routes = [
   {
     path: '/logistics',
     component: Layout,
-    redirect: '/logistics/price',
+    redirect: '/logistics/orders',
     name: 'Logistics',
     meta: { title: '物流管理', icon: 'Van' },
     children: [
       {
+        path: 'orders',
+        name: 'LogisticsOrderList',
+        component: () => import('@/views/logistics/LogisticsOrderList.vue'),
+        // 物流单查询对所有登录用户开放（客服、销售都要查包裹到哪了），
+        // 新增 / 编辑 / 状态操作在页面内按角色控制
+        meta: { title: '物流单列表', icon: 'Van' }
+      },
+      {
         path: 'price',
         name: 'LogisticsPriceMaintain',
         component: () => import('@/views/logistics/PriceMaintain.vue'),
-        meta: { title: '物流价格维护', icon: 'Edit' }
+        // 价格维护改成审批制后，只有物流岗与管理层能进；其他角色菜单里也看不到
+        meta: {
+          title: '物流价格维护',
+          icon: 'Edit',
+          roles: ['LOGISTICS_STAFF', 'LOGISTICS_MANAGER', 'ADMIN', 'GM']
+        }
       },
       {
         path: 'query',
@@ -295,6 +319,16 @@ router.beforeEach(async (to) => {
   // 用 replace，避免用户在浏览器里「后退」又被弹回同一个地址。
   if (to.path === '/dashboard' && !canViewDashboard(userStore.userInfo)) {
     return { path: '/home', replace: true }
+  }
+
+  // 路由上声明了 roles 的页面，直接输网址也要挡住：
+  // 菜单里藏起来只是「看不见」，这里保证「进不去」。
+  const allowedRoles = to.meta?.roles as string[] | undefined
+  if (allowedRoles?.length) {
+    const role = userStore.userInfo?.role ?? ''
+    if (!allowedRoles.includes(role)) {
+      return { path: '/home', replace: true }
+    }
   }
 
   return true

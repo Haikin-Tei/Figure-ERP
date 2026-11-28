@@ -43,12 +43,19 @@ import java.util.Objects;
  * 业务规则：
  * <ul>
  *   <li>只有「待审批」能编辑 / 删除 / 撤销；已通过、已驳回、已撤销都是终态；</li>
- *   <li>审批需要主管级及以上，且<b>不能审批自己提交的单</b>，避免自批自过；</li>
+ *   <li>审批按申请人层级走：<b>专员 → 本部门主管，主管 → 总经理，总经理 → 管理员</b>；
+ *       管理员是超级审批人，可以审批所有单；<b>任何角色都不能审批自己提交的单</b>；</li>
  *   <li>撤销只能本人操作（审批人不走撤销，走驳回）；</li>
  *   <li>请假天数由后端按起止时间算：跨自然日按含首尾天数，同一天按 4 小时为界记 0.5 / 1 天；</li>
  *   <li>单号 LV + yyyyMMdd + 4 位序号，按当天最大单号 +1 生成。</li>
  * </ul>
- * 可见范围：执行级账号只看自己的申请；主管级及以上、人事岗可以看全部并代提。
+ * <b>可见范围（数据隔离）</b>：管理级与人事岗看全部；各级主管看「自己 + 本部门下属」；
+ * 其他角色只看自己。列表、详情、统计三处走同一套范围判断，不会出现
+ * 「列表看不到但统计算进去」的错位。
+ * <p>
+ * 系统没有部门字段，「本部门」由角色映射推断（{@link UserRole#subordinateRolesOf}）：
+ * 销售专员归销售主管、财务专员归财务主管，依此类推。一个部门有多名主管时任意一名都可审批；
+ * 跨部门汇报需要先给 sys_user 补部门 / 汇报关系字段。
  */
 @Service
 @RequiredArgsConstructor
@@ -108,7 +115,8 @@ public class LeaveService {
     }
 
     /**
-     * 顶部统计卡：待审批全量，其余按「请假开始时间在本月」统计。
+     * 顶部统计卡：口径与列表完全一致 —— 先按 {@link #scope} 圈定可见范围，再统计。
+     * 普通员工只统计自己的单，管理级统计全公司；「涉及员工」在个人视角下最多是 1。
      * <p>
      * 天数用 SUM 聚合而不是把记录拉进内存相加，员工多、请假单多时更稳。
      */
@@ -132,7 +140,12 @@ public class LeaveService {
                 .ge("start_time", first.atStartOfDay())
                 .lt("end_time", last.plusDays(1).atStartOfDay());
         if (!canViewAll(me)) {
-            distinctUser.eq("user_id", me.getId());
+            List<String> subordinates = UserRole.subordinateRolesOf(me.getRole());
+            if (subordinates.isEmpty()) {
+                distinctUser.eq("user_id", me.getId());
+            } else {
+                distinctUser.and(x -> x.eq("user_id", me.getId()).or().in("role", subordinates));
+            }
         }
         vo.setMonthStaffCount((long) mapper.selectObjs(distinctUser).size());
         return vo;
@@ -165,6 +178,14 @@ public class LeaveService {
         e.setDurationDays(calcDays(req.getStartTime(), req.getEndTime()));
         e.setReason(req.getReason().trim());
         e.setStatus(ApplyStatus.PENDING);
+        // 管理级提交时，如果系统里没有其他管理级可审，直接通过，避免单据永久卡在待审批
+        if (UserRole.isAdmin(target.getRole()) && !hasOtherAdmin(target.getId())) {
+            e.setStatus(ApplyStatus.APPROVED);
+            e.setApproverId(target.getId());
+            e.setApproverName(target.getRealName());
+            e.setApproveTime(LocalDateTime.now());
+            e.setApproveRemark("系统内暂无其他管理级，自动通过");
+        }
         mapper.insert(e);
         return e.getId();
     }
@@ -212,17 +233,19 @@ public class LeaveService {
     }
 
     /**
-     * 审批：主管级及以上，且不能审自己的单。
+     * 审批：按申请人层级找对应审批人（专员 → 本部门主管、主管 → 总经理、总经理 → 管理员），
+     * 管理员可审批所有单；任何角色都不能审自己提交的单。
      * <p>
      * update 条件里带上 {@code status = P}，配合影响行数判断，防止两个人同时点审批时
      * 后点的那个把已通过的单又改成驳回。
      */
     @Transactional(rollbackFor = Exception.class)
     public void approve(Long id, ApproveRequest req) {
-        SysUser me = currentUserService.requireManager("审批请假申请");
+        SysUser me = currentUserService.require();
         LeaveApply e = getExisting(id);
-        if (Objects.equals(e.getUserId(), me.getId())) {
-            throw new BusinessException(ResultCode.FORBIDDEN, "不能审批自己提交的请假申请，请交给其他主管");
+        boolean self = Objects.equals(e.getUserId(), me.getId());
+        if (!UserRole.canApproveApply(me.getRole(), e.getRole(), self)) {
+            throw new BusinessException(ResultCode.FORBIDDEN, approveDeniedMessage(e, self));
         }
         requirePending(e, ApplyStatus.APPROVED.equals(req.getResult()) ? "通过" : "驳回");
         if (ApplyStatus.REJECTED.equals(req.getResult()) && !StringUtils.hasText(req.getRemark())) {
@@ -253,12 +276,23 @@ public class LeaveService {
 
     /* ================= 内部方法 ================= */
 
+    /**
+     * 数据范围：管理级 / 人事看全部；主管看「自己 + 本部门下属」；其他人只看自己。
+     * <p>
+     * 下属按单据里的 {@code role} 快照匹配 —— 员工调岗后历史单仍留在原主管名下，
+     * 不会因为改了角色就把过去的单「转交」给新主管。
+     */
     private LambdaQueryWrapper<LeaveApply> scope(SysUser me) {
         LambdaQueryWrapper<LeaveApply> w = Wrappers.lambdaQuery();
-        if (!canViewAll(me)) {
-            w.eq(LeaveApply::getUserId, me.getId());
+        if (canViewAll(me)) {
+            return w;
         }
-        return w;
+        List<String> subordinates = UserRole.subordinateRolesOf(me.getRole());
+        if (subordinates.isEmpty()) {
+            return w.eq(LeaveApply::getUserId, me.getId());
+        }
+        return w.and(x -> x.eq(LeaveApply::getUserId, me.getId())
+                .or().in(LeaveApply::getRole, subordinates));
     }
 
     private LambdaQueryWrapper<LeaveApply> monthApprovedScope(SysUser me, LocalDate first, LocalDate last) {
@@ -281,40 +315,59 @@ public class LeaveService {
                 .ge("start_time", first.atStartOfDay())
                 .lt("end_time", last.plusDays(1).atStartOfDay());
         if (!canViewAll(me)) {
-            w.eq("user_id", me.getId());
+            List<String> subordinates = UserRole.subordinateRolesOf(me.getRole());
+            if (subordinates.isEmpty()) {
+                w.eq("user_id", me.getId());
+            } else {
+                w.and(x -> x.eq("user_id", me.getId()).or().in("role", subordinates));
+            }
         }
         return w;
     }
 
-    /** 能看全部申请：主管级及以上，或人事岗 */
+    /**
+     * 能看全部申请：管理级（管理员 / 总经理）+ 人事岗。
+     * <p>
+     * 人事要出考勤报表，必须能看到全量单据；但「能看」不等于「能批」，
+     * 审批权限由 {@link UserRole#canApproveApply} 单独判断。
+     */
     private boolean canViewAll(SysUser user) {
-        return UserRole.canManage(user.getRole()) || UserRole.isHr(user.getRole());
+        return UserRole.isAdmin(user.getRole()) || UserRole.isHr(user.getRole());
     }
 
-    /** 能改 / 删别人的单：同样是主管 / 人事，且单据还是待审批 */
+    /** 能改 / 删 / 代提别人的单：只有管理级（人事岗只读，不放开写权限） */
     private boolean canOperateOthers(SysUser user) {
-        return canViewAll(user);
+        return UserRole.isAdmin(user.getRole());
     }
 
     /** 补权限开关：四个按钮能不能点，前端直接照着渲染 */
     private void fillPermissions(LeaveVO vo, SysUser me) {
         boolean pending = ApplyStatus.PENDING.equals(vo.getStatus());
         boolean mine = Objects.equals(vo.getUserId(), me.getId());
-        boolean manager = UserRole.canManage(me.getRole());
+        boolean admin = UserRole.isAdmin(me.getRole());
 
-        vo.setCanApprove(pending && manager && !mine);
+        vo.setCanApprove(pending && UserRole.canApproveApply(me.getRole(), vo.getRole(), mine));
         vo.setCanCancel(pending && mine);
-        vo.setCanEdit(pending && (mine || manager));
-        vo.setCanDelete(pending && (mine || manager));
+        vo.setCanEdit(pending && (mine || admin));
+        vo.setCanDelete(pending && (mine || admin));
     }
 
     private void requireCanView(LeaveApply e, SysUser me) {
-        if (!canViewAll(me) && !Objects.equals(e.getUserId(), me.getId())) {
-            throw new BusinessException(ResultCode.FORBIDDEN, "只能查看自己提交的请假申请");
+        if (!canView(e, me)) {
+            throw new BusinessException(ResultCode.FORBIDDEN, "只能查看自己或本部门下属提交的请假申请");
         }
     }
 
-    /** 本人可以改自己的单；改别人的需要主管 / 人事 */
+    /** 单条可见性：与 {@link #scope} 同一套范围，避免「列表能看、点进去 403」 */
+    private boolean canView(LeaveApply e, SysUser me) {
+        if (canViewAll(me) || Objects.equals(e.getUserId(), me.getId())) {
+            return true;
+        }
+        List<String> subordinates = UserRole.subordinateRolesOf(me.getRole());
+        return !subordinates.isEmpty() && subordinates.contains(e.getRole());
+    }
+
+    /** 本人可以改自己的单；改别人的需要管理级 */
     private void requireCanOperate(LeaveApply e, SysUser me, String action) {
         if (Objects.equals(e.getUserId(), me.getId())) {
             return;
@@ -331,6 +384,22 @@ public class LeaveService {
         }
     }
 
+    /** 审批被拒时的提示：自审和「找错人」分开说，前端可直接弹给用户看 */
+    private String approveDeniedMessage(LeaveApply e, boolean self) {
+        if (self) {
+            return "不能审批自己提交的请假申请，请交给对应主管或上级";
+        }
+        return "这张请假单应由「" + UserRole.approverLabelOf(e.getRole()) + "」审批，当前角色无权处理";
+    }
+
+    /** 系统里是否还有其他启用中的管理级（管理级提交时用于兜底，避免无人可审） */
+    private boolean hasOtherAdmin(Long excludeUserId) {
+        return userMapper.selectCount(Wrappers.<SysUser>lambdaQuery()
+                .in(SysUser::getRole, UserRole.adminCodes())
+                .eq(SysUser::getStatus, 1)
+                .ne(SysUser::getId, excludeUserId)) > 0;
+    }
+
     private LeaveApply getExisting(Long id) {
         LeaveApply e = mapper.selectById(id);
         if (e == null) {
@@ -339,13 +408,13 @@ public class LeaveService {
         return e;
     }
 
-    /** 解析申请人：不传就是自己；代别人提交需要主管 / 人事权限 */
+    /** 解析申请人：不传就是自己；代别人提交需要管理级权限 */
     private SysUser resolveTarget(Long userId, SysUser me) {
         if (userId == null || Objects.equals(userId, me.getId())) {
             return me;
         }
         if (!canOperateOthers(me)) {
-            throw new BusinessException(ResultCode.FORBIDDEN, "只能为自己提交请假申请，代提请联系主管或人事");
+            throw new BusinessException(ResultCode.FORBIDDEN, "只能为自己提交请假申请，代提请联系管理员");
         }
         SysUser target = userMapper.selectById(userId);
         if (target == null) {

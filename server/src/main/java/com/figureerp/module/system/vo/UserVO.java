@@ -3,6 +3,7 @@ package com.figureerp.module.system.vo;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 /**
@@ -24,6 +25,25 @@ public class UserVO {
 
     @Schema(description = "头像地址")
     private String avatar;
+
+    /* ---- 隐私信息：无权限时全部为 null，前端据此隐藏整块隐私栏 ---- */
+    @Schema(description = "是否允许查看隐私栏：管理级 + 人事岗为 true")
+    private Boolean privacyVisible;
+
+    @Schema(description = "性别：MALE 男 / FEMALE 女 / UNKNOWN 未知")
+    private String gender;
+
+    @Schema(description = "出生日期，明文")
+    private LocalDate birthDate;
+
+    @Schema(description = "身份证号：管理级为明文，人事岗为掩码（如 110101********1234）")
+    private String idCard;
+
+    @Schema(description = "籍贯，明文")
+    private String nativePlace;
+
+    @Schema(description = "户籍地址，明文")
+    private String householdAddress;
 
     @Schema(description = "角色编码：ADMIN / GM / FINANCE_MANAGER / FINANCE_STAFF / …，见 UserRole")
     private String role;

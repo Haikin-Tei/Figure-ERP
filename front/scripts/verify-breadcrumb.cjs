@@ -16,6 +16,8 @@ const CASES = [
   ['/dashboard', ['数据概览']],
   ['/product/list', ['商品维护', '商品列表']],
   ['/stock/figure', ['库存管理', '手办列表']],
+  ['/stock/record', ['库存管理', '出入库记录']],
+  ['/stock/transfer', ['库存管理', '转储']],
   ['/stock/location', ['库存管理', '仓库设置', '库位管理']],
   ['/stock/shelves', ['库存管理', '仓库设置', '货架管理']],
   ['/logistics/query', ['物流管理', '物流价格查询']],

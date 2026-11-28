@@ -24,8 +24,11 @@ public class FigureProductQuery {
     @Schema(description = "商品名称（模糊）")
     private String name;
 
-    @Schema(description = "货号 / SKU（模糊）")
+    @Schema(description = "SKU 编码（模糊）")
     private String code;
+
+    @Schema(description = "条形码（模糊，便于扫码枪录入后查商品）")
+    private String barcode;
 
     @Schema(description = "厂商 ID（下拉精确过滤）")
     private Long manufacturerId;

@@ -16,9 +16,9 @@ function ensureTestImages() {
 const BASE = 'http://localhost:5173'
 const API = 'http://localhost:8080'
 
-// 生成唯一货号，避免重复跑 E2E 触发唯一约束冲突
+// 生成唯一条形码，用于把本次创建的记录查回来（条形码不唯一，靠 RUN_ID 区分）
 const RUN_ID = Date.now().toString().slice(-8)
-const TEST_CODE = `E2E-${RUN_ID}`
+const TEST_BARCODE = `69${RUN_ID}`
 const TEST_NAME = `E2E测试手办_${RUN_ID}`
 
 function api(method, path, token, body) {
@@ -106,7 +106,8 @@ function api(method, path, token, body) {
     await page.click('button:has-text("新增商品")')
     await page.waitForSelector('.el-dialog', { timeout: 5000 })
     await page.fill('.el-dialog .el-form-item:has-text("商品名称") input', TEST_NAME)
-    await page.fill('.el-dialog .el-form-item:has-text("货号") input', TEST_CODE)
+    // SKU 刻意留空 —— 由后端自动生成 FP 流水号
+    await page.fill('.el-dialog .el-form-item:has-text("条形码") input', TEST_BARCODE)
     const weightInput = page.locator('.el-dialog .el-form-item:has-text("带盒重量") input')
     await weightInput.fill('1500')
     const fileInput = page.locator('.el-dialog .el-upload input[type="file"]')
@@ -133,10 +134,21 @@ function api(method, path, token, body) {
     console.log('✓ 新商品已出现在列表')
 
     // 7) 通过 API 校验落库数据：图片必须是真实 /uploads/ 地址（验证 imageUrls 修复）
-    const list = await api('GET', `/api/product/page?code=${TEST_CODE}&page=1&size=10`, token)
+    const list = await api('GET', `/api/product/page?barcode=${TEST_BARCODE}&page=1&size=10`, token)
     const record = list?.data?.records?.[0]
-    if (!record) throw new Error('API 未查到刚创建的问题商品')
+    if (!record) throw new Error('API 未查到刚创建的问题商品（条形码过滤失效？）')
     createdId = record.id
+    console.log(`[diag] 落库 code=${record.code} barcode=${record.barcode}`)
+    // 7.1) SKU 留空时应自动生成 FP 流水号
+    if (!/^FP\d{6}$/.test(record.code || '')) {
+      throw new Error(`SKU 未自动生成，实际 = ${JSON.stringify(record.code)}`)
+    }
+    console.log(`✓ SKU 留空自动生成：${record.code}`)
+    // 7.2) 条形码原样落库
+    if (record.barcode !== TEST_BARCODE) {
+      throw new Error(`条形码未正确落库，期望 ${TEST_BARCODE}，实际 ${record.barcode}`)
+    }
+    console.log(`✓ 条形码落库正确：${record.barcode}`)
     const imgs = record.images || []
     console.log(`[diag] 落库 images = ${JSON.stringify(imgs)}`)
     if (imgs.length !== 3) throw new Error(`落库图片数量应为 3，实际 ${imgs.length}`)
@@ -157,6 +169,11 @@ function api(method, path, token, body) {
     const thumbs = await newRow.locator('.img-gallery .thumb').count()
     if (thumbs !== 3) throw new Error(`新商品行缩略图应为 3，实际 ${thumbs}`)
     console.log(`✓ 新商品行图片缩略图数量 = ${thumbs}`)
+    // 8.1) 列表里应能看到自动生成的 SKU 与条形码
+    const rowText = await newRow.innerText()
+    if (!/FP\d{6}/.test(rowText)) throw new Error(`列表未展示自动生成的 SKU：${rowText.replace(/\n/g, ' | ')}`)
+    if (!rowText.includes(TEST_BARCODE)) throw new Error('列表未展示条形码')
+    console.log('✓ 列表同时展示自动生成的 SKU 与条形码')
     await page.screenshot({ path: '/tmp/shot-after-create.png' })
 
     console.log('\n==== E2E 全部通过 ====')
@@ -179,7 +196,7 @@ function api(method, path, token, body) {
     } else if (token) {
       // 已保存但拿不到 id 时也尝试按货号删除
       try {
-        const list = await api('GET', `/api/product/page?code=${TEST_CODE}&page=1&size=10`, token)
+        const list = await api('GET', `/api/product/page?barcode=${TEST_BARCODE}&page=1&size=10`, token)
         const rec = list?.data?.records?.[0]
         if (rec) {
           const del = await api('DELETE', `/api/product/${rec.id}`, token)

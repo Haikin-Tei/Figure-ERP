@@ -3,10 +3,6 @@ import {
   Document,
   Setting,
   UserFilled,
-  Timer,
-  Location,
-  Box,
-  OfficeBuilding,
   Van,
   Goods,
   Reading
@@ -18,6 +14,11 @@ export interface MenuItem {
   index: string
   icon?: any // 图标组件
   children?: MenuItem[] // 子菜单（支持无限嵌套）
+  /**
+   * 只有这些角色能看到这一项（角色编码，与后端 UserRole 一致）。
+   * 不填 = 所有登录用户可见。父级菜单在子项全被过滤掉时会自动隐藏。
+   */
+  roles?: string[]
 }
 
 /**
@@ -31,7 +32,8 @@ export const menuData: MenuItem[] = [
     index: '1',
     children: [
       { title: '手办列表', index: '/stock/figure' },
-      { title: '入库记录', index: '/stock/inbound' },
+      { title: '出入库记录', index: '/stock/record' },
+      { title: '转储', index: '/stock/transfer' },
       {
         title: '仓库设置',
         index: '1-3',
@@ -47,7 +49,15 @@ export const menuData: MenuItem[] = [
     icon: Van,
     index: '2',
     children: [
-      { title: '物流价格维护', index: '/logistics/price' },
+      // 物流单查询对所有登录用户开放：客服、销售都要能查包裹到哪了
+      { title: '物流单列表', index: '/logistics/orders' },
+      // 价格维护改成审批制：只有物流专员 / 物流主管 / 管理员 / 总经理能进
+      {
+        title: '物流价格维护',
+        index: '/logistics/price',
+        roles: ['LOGISTICS_STAFF', 'LOGISTICS_MANAGER', 'ADMIN', 'GM']
+      },
+      // 价格查询是销售报价、客服核对的日常入口，保持对所有登录用户开放
       { title: '物流价格查询', index: '/logistics/query' }
     ]
   },

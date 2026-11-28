@@ -75,8 +75,10 @@ async function pickOption(page, selectLocator, text) {
     await page.waitForTimeout(300)
 
     /* ---------- 2. 表格品牌列 ---------- */
-    const firstRowText = (await page.locator('.el-table__row').first().innerText()).replace(/\s+/g, ' ')
-    check(firstRowText.includes(ORIGIN_BRAND), '表格品牌列显示厂商名称', firstRowText.slice(0, 60))
+    // 不能只看第一行：列表按创建时间倒序，后续录入的商品会插到最前面
+    const allRowTexts = (await page.locator('.el-table__row').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '))
+    const brandRowText = allRowTexts.find((t) => t.includes(ORIGIN_BRAND)) || ''
+    check(Boolean(brandRowText), '表格品牌列显示厂商名称', brandRowText.slice(0, 60) || allRowTexts[0]?.slice(0, 60))
 
     /* ---------- 3. 按厂商过滤 ---------- */
     await pickOption(page, brandFilter, ORIGIN_BRAND)
@@ -134,8 +136,12 @@ async function pickOption(page, selectLocator, text) {
     await page.waitForSelector('.el-dialog', { state: 'hidden', timeout: 10000 })
     await page.waitForTimeout(900)
 
-    const afterSave = (await page.locator('.el-table__row').first().innerText()).replace(/\s+/g, ' ')
-    check(afterSave.includes(OTHER_BRAND), '保存后表格品牌更新为新厂商', afterSave.slice(0, 60))
+    const afterSaveTexts = (await page.locator('.el-table__row').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '))
+    check(
+      afterSaveTexts.some((t) => t.includes(OTHER_BRAND)),
+      '保存后表格品牌更新为新厂商',
+      (afterSaveTexts.find((t) => t.includes(OTHER_BRAND)) || afterSaveTexts[0] || '').slice(0, 60)
+    )
 
     /* ---------- 6. 改回原厂商，恢复数据 ---------- */
     const row2 = page.locator('.el-table__row', { hasText: OTHER_BRAND }).first()
@@ -148,8 +154,12 @@ async function pickOption(page, selectLocator, text) {
     await page.waitForSelector('.el-dialog', { state: 'hidden', timeout: 10000 })
     await page.waitForTimeout(900)
 
-    const restored = (await page.locator('.el-table__row').first().innerText()).replace(/\s+/g, ' ')
-    check(restored.includes(ORIGIN_BRAND), '已改回原厂商（数据复原）', restored.slice(0, 60))
+    const restoredTexts = (await page.locator('.el-table__row').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '))
+    check(
+      restoredTexts.some((t) => t.includes(ORIGIN_BRAND)),
+      '已改回原厂商（数据复原）',
+      (restoredTexts.find((t) => t.includes(ORIGIN_BRAND)) || restoredTexts[0] || '').slice(0, 60)
+    )
 
     /* ---------- 7. 无运行时报错 ---------- */
     check(pageErrors.length === 0, '页面无 JS 运行时报错', pageErrors.join(' | ').slice(0, 120))

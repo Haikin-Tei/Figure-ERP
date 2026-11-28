@@ -1,5 +1,5 @@
 /**
- * 目录维护（占位页）E2E 验证。
+ * 目录维护 E2E 验证（含已落地的真实页面与仍是占位的页面）。
  *
  * 覆盖：
  *  1. 左侧一级菜单「目录维护」下出现三个新增二级菜单项
@@ -7,9 +7,10 @@
  *  3. 面包屑为「目录维护 / <页面名>」两级，且占位页标题正确
  *  4. 标签页（TagsView）生成对应页签
  *  5. 回归：原有「作品目录及维护」仍可进入，面包屑文案为改名后的两级
- *  6. 三个占位页均为「功能建设中」空状态，无接口请求、无运行时报错
+ *  6. 真实页面有数据行；占位页显示「功能建设中」空状态，且无运行时报错
  *
- * 这三个页面目前只是占位，不接后端、不做页面设计，故不校验任何表格 / 数据。
+ * 目录维护下各页面的落地进度不一致：厂商、供应商已接后端，大客户仍是占位，
+ * 所以按 kind 区分断言，避免页面一旦落地这条用例就长期飘红。
  */
 const { chromium } = require('playwright-core')
 
@@ -17,11 +18,12 @@ const BASE = 'http://localhost:5173'
 const CHROME =
   process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
-// [菜单文案, 路由, 占位页标题]
+// [菜单文案, 路由, 页面标题, 类型, 表格选择器]
+// kind: real 已接后端 / placeholder 仍是占位页
 const CASES = [
-  ['供应商目录维护', '/acg/supplier', '供应商目录维护'],
-  ['大客户目录维护', '/acg/key-customer', '大客户目录维护'],
-  ['厂商目录维护', '/acg/manufacturer', '厂商目录维护']
+  ['供应商目录维护', '/acg/supplier', '供应商目录维护', 'real', '.sup-table'],
+  ['大客户目录维护', '/acg/key-customer', '大客户目录维护', 'placeholder', null],
+  ['厂商目录维护', '/acg/manufacturer', '厂商目录维护', 'real', '.mfg-table']
 ]
 
 let failed = 0
@@ -59,7 +61,7 @@ function check(ok, label, extra = '') {
     }
 
     /* ---------- 2~4. 逐项进入并校验 ---------- */
-    for (const [label, path, title] of CASES) {
+    for (const [label, path, title, kind, tableSel] of CASES) {
       await page.goto(`${BASE}${path}`, { waitUntil: 'domcontentloaded' })
       await page.waitForSelector('.breadcrumb-bar .el-breadcrumb__inner', { timeout: 10000 })
       await page.waitForTimeout(200)
@@ -75,10 +77,16 @@ function check(ok, label, extra = '') {
       check(crumbOk, `面包屑层级正确`, crumbs.join(' / '))
 
       const pageTitle = (await page.locator('.page-title').innerText()).trim()
-      check(pageTitle === title, `占位页标题正确`, pageTitle)
+      check(pageTitle === title, `页面标题正确`, pageTitle)
 
-      const emptyOk = (await page.locator('.el-empty__description').count()) > 0
-      check(emptyOk, '显示「功能建设中」空状态')
+      if (kind === 'placeholder') {
+        const emptyOk = (await page.locator('.el-empty__description').count()) > 0
+        check(emptyOk, '显示「功能建设中」空状态')
+      } else {
+        await page.waitForSelector(`${tableSel} .el-table__row`, { timeout: 15000 })
+        const rows = await page.locator(`${tableSel} .el-table__row`).count()
+        check(rows > 0, `真实页面已接入数据（${rows} 行）`)
+      }
 
       const tagText = await page.locator('.tags-view-container').innerText()
       check(tagText.includes(label), `标签页生成「${label}」`)

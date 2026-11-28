@@ -2,28 +2,29 @@
   <div class="page-container">
     <!-- 1. 顶部统计 -->
     <el-row :gutter="16" class="stat-row">
-      <el-col :xs="12" :sm="6">
+      <el-col :xs="12" :sm="canOperateOthers ? 6 : 8">
         <el-card shadow="never" class="stat-card">
           <div class="stat-label">待审批</div>
           <div class="stat-value warn">{{ summary.pendingCount ?? 0 }}</div>
-          <div class="stat-tip">等待主管处理的申请</div>
+          <div class="stat-tip">{{ canOperateOthers ? '等待处理的全公司申请' : '我提交的待审批申请' }}</div>
         </el-card>
       </el-col>
-      <el-col :xs="12" :sm="6">
+      <el-col :xs="12" :sm="canOperateOthers ? 6 : 8">
         <el-card shadow="never" class="stat-card">
           <div class="stat-label">本月已通过</div>
           <div class="stat-value">{{ summary.monthApprovedCount ?? 0 }}</div>
           <div class="stat-tip">本月的请假单数</div>
         </el-card>
       </el-col>
-      <el-col :xs="12" :sm="6">
+      <el-col :xs="12" :sm="canOperateOthers ? 6 : 8">
         <el-card shadow="never" class="stat-card">
           <div class="stat-label">本月请假天数</div>
           <div class="stat-value">{{ summary.monthDays ?? 0 }}</div>
           <div class="stat-tip">已通过单据天数合计</div>
         </el-card>
       </el-col>
-      <el-col :xs="12" :sm="6">
+      <!-- 涉及员工：个人视角下这个数恒为 0 或 1，对员工没意义，只给管理级看 -->
+      <el-col v-if="canOperateOthers" :xs="12" :sm="6">
         <el-card shadow="never" class="stat-card">
           <div class="stat-label">涉及员工</div>
           <div class="stat-value">{{ summary.monthStaffCount ?? 0 }}</div>
@@ -85,6 +86,11 @@
         </el-button>
 
         <div class="flex-grow"></div>
+
+        <!-- 数据隔离提示：请假记录属个人隐私，非管理级只能看自己的单（后端强制过滤） -->
+        <el-tag size="small" type="info" effect="plain">
+          {{ canOperateOthers ? '显示全部员工的申请' : '仅显示我提交的申请' }}
+        </el-tag>
 
         <el-button type="primary" @click="handleCreate">
           <el-icon><Plus /></el-icon>
@@ -346,18 +352,19 @@ import {
   type LeaveSaveParams,
   type LeaveSummary
 } from '@/api/leave'
-import { pageUsersApi } from '@/api/user'
+import { pageUsersApi, type DictItem } from '@/api/user'
 import type { UserInfo } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
-import { canManageBusiness } from '@/utils/role'
+import { isAdminRole } from '@/utils/role'
 
 const userStore = useUserStore()
 
-/** 主管级及以上，或人事岗：可以看全部申请、代人提交 */
-const canOperateOthers = computed(() => {
-  const user = userStore.userInfo
-  return canManageBusiness(user) || (user?.role ?? '').startsWith('HR_')
-})
+/**
+ * 只有管理级（管理员 / 总经理）能看全部申请、代人提交、审批。
+ * 与后端 {@code UserRole.isAdmin} 保持一致；其余角色（含各级主管、人事岗）
+ * 在请假这个页面上只能看到自己提交的申请，后端会强制过滤，前端只负责别渲染不该有的按钮。
+ */
+const canOperateOthers = computed(() => isAdminRole(userStore.userInfo))
 
 /* ---------------- 展示格式化 ---------------- */
 
@@ -377,22 +384,31 @@ const statusTagType = (status?: string): 'success' | 'warning' | 'danger' | 'inf
 /* ---------------- 字典与员工下拉 ---------------- */
 
 const dicts = reactive<{
-  leaveTypes: { code: string; label: string }[]
-  statuses: { code: string; label: string }[]
+  leaveTypes: DictItem[]
+  statuses: DictItem[]
 }>({ leaveTypes: [], statuses: [] })
 
 const employeeOptions = ref<UserInfo[]>([])
 
+/** 非管理级的申请人下拉只有自己一项，保证表单显示的是姓名而不是裸 ID */
+function selfOption(): UserInfo[] {
+  const me = userStore.userInfo
+  return me ? [me] : []
+}
+
 async function fetchOptions() {
+  // 非管理级只能给自己提交，没必要把全公司员工列表拉下来
   const [d, users] = await Promise.all([
     getLeaveDictsApi().catch(() => null),
-    pageUsersApi({ page: 1, size: 200, status: 1 }).catch(() => null)
+    canOperateOthers.value
+      ? pageUsersApi({ page: 1, size: 200, status: 1 }).catch(() => null)
+      : Promise.resolve(null)
   ])
   if (d) {
     dicts.leaveTypes = d.leaveTypes
     dicts.statuses = d.statuses
   }
-  employeeOptions.value = users?.records ?? []
+  employeeOptions.value = canOperateOthers.value ? (users?.records ?? []) : selfOption()
 }
 
 /* ---------------- 统计 ---------------- */

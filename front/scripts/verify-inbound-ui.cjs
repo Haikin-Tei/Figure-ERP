@@ -1,5 +1,5 @@
 /**
- * 端到端验证：库存管理 → 入库记录 已接入后端。
+ * 端到端验证：库存管理 → 出入库记录 的「入库」侧已接入后端。
  *
  * 覆盖：统计卡 → 列表 → 状态筛选 → 关键字筛选 → 新增（含两行手办明细、自动合计）
  * → 编辑（改数量、改供应商）→ 详情抽屉 → 确认入库 → 作废 → 删除。
@@ -95,8 +95,8 @@ async function fillNumber(locator, value) {
     await page.click('button.submit-btn')
     await page.waitForURL(/\/(home|dashboard)$/, { timeout: 10000 })
 
-    // ---- 入库记录页 ----
-    await page.goto(`${BASE}/stock/inbound`, { waitUntil: 'networkidle' })
+    // ---- 出入库记录页 ----
+    await page.goto(`${BASE}/stock/record`, { waitUntil: 'networkidle' })
     await page.waitForSelector('.base-table .el-table__body tr', { timeout: 15000 })
     await page.waitForTimeout(800)
 
@@ -120,11 +120,18 @@ async function fillNumber(locator, value) {
     const stat1 = await page.locator('.stat-card').nth(1).innerText()
     const stat2 = await page.locator('.stat-card').nth(2).innerText()
     check(stat0.includes('待入库单') && stat0.includes(String(sum.pendingCount)), `统计卡：待入库 ${sum.pendingCount} 单（${stat0.replace(/\n/g, ' ')}）`)
-    check(stat1.includes('本月入库单') && stat1.includes(String(sum.monthOrderCount)), `统计卡：本月入库 ${sum.monthOrderCount} 单（${stat1.replace(/\n/g, ' ')}）`)
-    check(stat2.includes('本月入库件数') && stat2.includes(String(sum.monthQuantity)), `统计卡：本月 ${sum.monthQuantity} 件（${stat2.replace(/\n/g, ' ')}）`)
+    check(
+      stat1.includes('本月入库件数') && stat1.includes(String(sum.monthQuantity)),
+      `统计卡：本月入库 ${sum.monthQuantity} 件（${stat1.replace(/\n/g, ' ')}）`
+    )
+    check(
+      stat2.includes('本月出库件数') && stat2.includes(String(sum.monthOutboundQuantity)),
+      `统计卡：本月出库 ${sum.monthOutboundQuantity} 件（${stat2.replace(/\n/g, ' ')}）`
+    )
 
     // ---- 状态筛选 ----
-    await pickOption(page, page.locator('.filter-bar .el-select').nth(2), '已入库')
+    // 筛选栏顺序：方向(0) / 仓库(1) / 类型(2) / 状态(3)
+    await pickOption(page, page.locator('.filter-bar .el-select').nth(3), '已入库')
     await page.waitForTimeout(900)
     const confirmedRows = await page.locator(rowSel).count()
     const confirmedApi = await apiCall('GET', '/api/inbound/page?page=1&size=10&status=C', token)
@@ -148,11 +155,13 @@ async function fillNumber(locator, value) {
     await page.waitForTimeout(400)
     const areaFieldCount = await dialog.locator('.el-form-item:has-text("入库区域")').count()
     check(areaFieldCount === 0, `新增表单不再有「入库区域」字段（实际 ${areaFieldCount} 个）`)
-    await page.fill('input[placeholder="如 Good Smile Company 中国代理"]', SUPPLIER)
+    await page.fill('input[placeholder="或手工填写名称（不入目录）"]', SUPPLIER)
     await page.fill('input[placeholder="选填"]', `${SUPPLIER} 备注`)
 
-    // 第一行明细
-    await pickOption(page, dialog.locator('.items-table .el-select').nth(0), p1.name)
+    // 第一行明细：点 el-select__wrapper（真正可点的触发器），
+    // 别用 .el-select 根节点 —— 表格里可能命中 Element Plus 内部的隐藏节点
+    const itemSelect = (i) => dialog.locator('.items-table .el-table__row').nth(i).locator('.el-select__wrapper')
+    await pickOption(page, itemSelect(0), p1.name)
     const numbers1 = dialog.locator('.items-table .el-input-number')
     await fillNumber(numbers1.nth(0), 3)
     await fillNumber(numbers1.nth(1), 100)
@@ -160,7 +169,7 @@ async function fillNumber(locator, value) {
     // 添加第二行
     await page.click('.items-head button:has-text("添加手办")')
     await page.waitForTimeout(400)
-    await pickOption(page, dialog.locator('.items-table .el-select').nth(1), p2.name)
+    await pickOption(page, itemSelect(1), p2.name)
     const numbers2 = dialog.locator('.items-table .el-input-number')
     await fillNumber(numbers2.nth(2), 2)
     await fillNumber(numbers2.nth(3), 50)
@@ -197,7 +206,7 @@ async function fillNumber(locator, value) {
     await page.waitForSelector('.el-dialog', { state: 'visible', timeout: 8000 })
     await page.waitForTimeout(1200)
     const editDialog = page.locator('.el-dialog').last()
-    await editDialog.locator('input[placeholder="如 Good Smile Company 中国代理"]').fill(SUPPLIER_EDITED)
+    await editDialog.locator('input[placeholder="或手工填写名称（不入目录）"]').fill(SUPPLIER_EDITED)
     await fillNumber(editDialog.locator('.items-table .el-input-number').nth(0), 4)
     await page.click('.el-dialog__footer button:has-text("保存")')
     await page.waitForTimeout(1600)

@@ -24,8 +24,12 @@ public class FigureProductSaveRequest {
     @NotBlank(message = "请填写商品名称")
     private String name;
 
-    @Schema(description = "货号 / SKU，可空，填写后不可与其他商品重复", example = "GSC-12345")
+    @Schema(description = "SKU 编码，系统内唯一；留空时由系统自动生成（FP000001 起）", example = "FP000001")
     private String code;
+
+    @Schema(description = "品类条形码（EAN-13 / UPC-A），可空；同类商品可共用，不做唯一校验", example = "4573346123456")
+    @Size(max = 50, message = "条形码不能超过 50 个字符")
+    private String barcode;
 
     @Schema(description = "厂商 ID（来自厂商目录下拉），传了则以厂商名称为品牌")
     private Long manufacturerId;
@@ -38,6 +42,9 @@ public class FigureProductSaveRequest {
 
     @Schema(description = "角色名", example = "初音未来")
     private String characterName;
+
+    @Schema(description = "ACG 作品 ID（来自「作品目录及维护」下拉），传 null 表示不关联作品", example = "1")
+    private Long workId;
 
     @Schema(description = "材质，如 PVC/ABS", example = "PVC/ABS")
     private String material;

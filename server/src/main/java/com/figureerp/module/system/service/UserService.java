@@ -8,6 +8,7 @@ import com.figureerp.common.context.UserContext;
 import com.figureerp.common.exception.BusinessException;
 import com.figureerp.common.result.PageResult;
 import com.figureerp.common.result.ResultCode;
+import com.figureerp.common.util.PrivacyUtil;
 import com.figureerp.module.system.converter.UserConverter;
 import com.figureerp.module.system.dto.UserQuery;
 import com.figureerp.module.system.dto.UserSaveRequest;
@@ -66,13 +67,21 @@ public class UserService {
         wrapper.orderByAsc(SysUser::getId);
 
         Page<SysUser> page = userMapper.selectPage(new Page<>(query.getPage(), query.getSize()), wrapper);
-        return PageResult.of(page, UserConverter::toVO);
+        String currentRole = currentUser().getRole();
+        boolean fullIdCard = UserRole.isAdmin(currentRole);
+        // 隐私栏只对管理级与人事岗下发；其他角色拿到 null 字段，前端整块隐藏
+        boolean canSeePrivacy = fullIdCard || UserRole.isHr(currentRole);
+        return PageResult.of(page, user -> canSeePrivacy
+                ? UserConverter.toPrivacyVO(user, fullIdCard)
+                : UserConverter.toVO(user));
     }
 
     /** 员工详情 */
     public UserVO detail(Long id) {
-        requireViewPermission();
-        return UserConverter.toVO(getExisting(id));
+        String role = requireViewPermission();
+        return UserRole.isAdmin(role) || UserRole.isHr(role)
+                ? UserConverter.toPrivacyVO(getExisting(id), UserRole.isAdmin(role))
+                : UserConverter.toVO(getExisting(id));
     }
 
     /** 新增员工 */
@@ -80,6 +89,7 @@ public class UserService {
     public Long create(UserSaveRequest request) {
         requireManagePermission();
         validateRole(request.getRole());
+        validatePrivacy(request);
 
         String username = request.getUsername() == null ? "" : request.getUsername().trim();
         if (!StringUtils.hasText(username)) {
@@ -116,10 +126,17 @@ public class UserService {
     /** 编辑员工（账号不可改） */
     @Transactional(rollbackFor = Exception.class)
     public void update(Long id, UserSaveRequest request) {
-        requireManagePermission();
+        // 管理级直接改；人事主管也可以直接改（身份证号仍按掩码下发）
+        requireEditPermission();
         validateRole(request.getRole());
 
         SysUser existing = getExisting(id);
+        // 人事主管看不到身份证号明文：表单回传的是掩码串，未填新号时用库里的原值顶上，
+        // 既不会把掩码写进数据库，也不会借编辑接口把明文带出去。
+        if (!UserRole.isAdmin(currentUser().getRole()) && !StringUtils.hasText(request.getIdCardNew())) {
+            request.setIdCard(existing.getIdCard());
+        }
+        validatePrivacy(request);
         boolean isSelf = existing.getId().equals(UserContext.requireId());
 
         // 防止把自己锁在门外：改自己的角色 / 停用自己都直接拒绝
@@ -213,6 +230,30 @@ public class UserService {
         // 传空字符串表示「清空」，避免 null 被 MyBatis-Plus 当成「不更新」
         target.setIntro(request.getIntro() == null ? "" : request.getIntro());
         target.setRemark(request.getRemark() == null ? "" : request.getRemark());
+        // 隐私字段在实体上是 FieldStrategy.ALWAYS，null 会真正写库（可清空）
+        target.setGender(blankToNull(request.getGender()));
+        target.setBirthDate(request.getBirthDate());
+        target.setIdCard(StringUtils.hasText(request.getIdCardNew())
+                ? request.getIdCardNew().trim()
+                : blankToNull(request.getIdCard()));
+        target.setNativePlace(blankToNull(request.getNativePlace()));
+        target.setHouseholdAddress(blankToNull(request.getHouseholdAddress()));
+    }
+
+    private void validatePrivacy(UserSaveRequest request) {
+        String idCard = StringUtils.hasText(request.getIdCardNew())
+                ? request.getIdCardNew()
+                : request.getIdCard();
+        if (!PrivacyUtil.isValidIdCard(idCard)) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "身份证号校验位不正确");
+        }
+        if (request.getBirthDate() != null && request.getBirthDate().isAfter(java.time.LocalDate.now())) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "出生日期不能晚于今天");
+        }
+    }
+
+    private static String blankToNull(String value) {
+        return StringUtils.hasText(value) ? value.trim() : null;
     }
 
     private void validateRole(String role) {
@@ -246,10 +287,43 @@ public class UserService {
         }
     }
 
-    private void requireViewPermission() {
+    /** 查看员工：主管级及以上 + 人事主管/人事专员（人事专员需要看到自己的变更单目标员工） */
+    private String requireViewPermission() {
         String role = currentUser().getRole();
-        if (!UserRole.canManage(role)) {
+        if (!UserRole.canManage(role) && !UserRole.isHr(role)) {
             throw new BusinessException(ResultCode.FORBIDDEN, "没有查看员工列表的权限");
+        }
+        return role;
+    }
+
+    /** 直接编辑员工：管理级 + 人事主管；人事专员不能绕过变更单 */
+    private void requireEditPermission() {
+        String role = currentUser().getRole();
+        if (!UserRole.isAdmin(role) && !UserRole.isHrManager(role)) {
+            throw new BusinessException(ResultCode.FORBIDDEN, "只有管理员、总经理或人事主管可以直接编辑员工");
+        }
+    }
+
+    /**
+     * 变更单专用：校验「改角色 / 停用 / 降级最后一个管理员」这类高危改动。
+     * <p>
+     * 由 {@code UserChangeService} 在提交和审批时各调一次 —— 审批时用户角色可能已经变了，
+     * 所以不能只在提交时校验。
+     */
+    public void validateChangeSafety(Long targetId, String targetRole, Integer targetStatus) {
+        SysUser existing = getExisting(targetId);
+        boolean isSelf = targetId.equals(UserContext.requireId());
+        if (isSelf && !UserRole.isAdmin(targetRole)) {
+            throw new BusinessException("不能修改自己的角色，请让其他管理员或总经理操作");
+        }
+        if (isSelf && Integer.valueOf(STATUS_DISABLED).equals(targetStatus)) {
+            throw new BusinessException("不能停用自己的账号");
+        }
+        boolean losingAdmin = UserRole.isAdmin(existing.getRole())
+                && (!UserRole.isAdmin(targetRole)
+                || Integer.valueOf(STATUS_DISABLED).equals(targetStatus));
+        if (losingAdmin) {
+            ensureNotLastEnabledAdmin(existing.getId(), "系统至少需要保留一个启用状态的管理员或总经理");
         }
     }
 

@@ -28,6 +28,50 @@ export interface UserSaveParams {
   status: number
   intro?: string
   remark?: string
+  gender?: string
+  birthDate?: string
+  idCard?: string
+  nativePlace?: string
+  householdAddress?: string
+}
+
+/** 员工信息变更单：修改前后字段快照（身份证号按权限掩码） */
+export type UserChangeSnapshotData = Record<string, string>
+
+export interface UserChangeVO {
+  id: number
+  changeNo: string
+  targetUserId: number
+  targetName?: string
+  applicantId: number
+  applicantName?: string
+  status: string
+  statusText: string
+  reason?: string
+  beforeData: UserChangeSnapshotData
+  afterData: UserChangeSnapshotData
+  approverName?: string
+  approveRemark?: string
+  applyTime?: string
+  approveTime?: string
+  canApprove: boolean
+  canCancel: boolean
+}
+
+/** 提交变更单：整个编辑表单都能申请改 */
+export interface UserChangeSubmitParams extends UserSaveParams {
+  userId: number
+  reason?: string
+}
+
+export interface UserChangeQueryParams {
+  page?: number
+  size?: number
+  status?: string
+  keyword?: string
+  targetUserId?: number
+  applicantId?: number
+  onlyPendingForMe?: boolean
 }
 
 export interface DictItem {
@@ -76,3 +120,29 @@ export const updateUserStatusApi = (id: number, status: number) =>
 
 /** 字典：角色 / 状态 */
 export const getDictsApi = () => request<DictData>({ url: '/system/dicts', method: 'get' })
+
+/* ---------------- 员工信息变更单 ---------------- */
+
+/** 分页查询变更单（人事专员只能看自己提交的） */
+export const pageUserChangesApi = (params: UserChangeQueryParams) =>
+  request<PageResult<UserChangeVO>>({ url: '/system/user-changes', method: 'get', params })
+
+/** 变更单详情 */
+export const getUserChangeApi = (id: number) =>
+  request<UserChangeVO>({ url: `/system/user-changes/${id}`, method: 'get' })
+
+/** 人事专员提交变更单 */
+export const submitUserChangeApi = (data: UserChangeSubmitParams) =>
+  request<number>({ url: '/system/user-changes', method: 'post', data })
+
+/** 人事主管审批：A 通过 / R 驳回 */
+export const approveUserChangeApi = (id: number, result: 'A' | 'R', remark?: string) =>
+  request<void>({ url: `/system/user-changes/${id}/approve`, method: 'post', data: { result, remark } })
+
+/** 申请人撤销待审批的变更单 */
+export const cancelUserChangeApi = (id: number) =>
+  request<void>({ url: `/system/user-changes/${id}/cancel`, method: 'post' })
+
+/** 变更单状态字典 */
+export const getUserChangeDictsApi = () =>
+  request<{ statuses: Record<string, string> }>({ url: '/system/user-changes/dicts', method: 'get' })

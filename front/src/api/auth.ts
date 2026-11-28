@@ -15,6 +15,18 @@ export interface UserInfo {
   status?: number
   intro?: string
   remark?: string
+  /** 隐私栏是否对当前登录人可见；仅管理级 + 人事岗为 true */
+  privacyVisible?: boolean
+  /** 性别：MALE 男 / FEMALE 女 / UNKNOWN 未知 */
+  gender?: string
+  /** 出生日期 yyyy-MM-dd */
+  birthDate?: string
+  /** 身份证号：管理级为明文，人事岗为掩码（110101********1234） */
+  idCard?: string
+  /** 籍贯 */
+  nativePlace?: string
+  /** 户籍地址 */
+  householdAddress?: string
   lastLoginTime?: string
   createTime?: string
 }

@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>手办管理平台 · 员工权限系统动线图</title>
+<style>
+  :root {
+    --bg: #f4f6fa; --panel: #ffffff; --panel-soft: #fafbfe;
+    --text: #1c2430; --text-2: #4b5768; --text-3: #8792a4;
+    --line: #d3dae6; --line-strong: #a5b2c7; --border: #e4e9f1;
+    --shadow: 0 1px 2px rgba(20,32,54,.05), 0 8px 22px -14px rgba(20,32,54,.28);
+    --c-blue: #3d6fe0; --c-blue-2: #1c4fb5; --c-teal: #0e9c6d;
+    --c-amber: #e0762c; --c-red: #d94a52; --c-gray: #7c879b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #10141b; --panel: #171d26; --panel-soft: #1c232e;
+      --text: #e9eef7; --text-2: #a8b3c4; --text-3: #77839a;
+      --line: #2c3644; --line-strong: #4c5a70; --border: #262f3d;
+      --shadow: 0 1px 2px rgba(0,0,0,.4), 0 10px 26px -16px rgba(0,0,0,.8);
+      --c-blue: #6d9bff; --c-blue-2: #a8c4ff; --c-teal: #35c496;
+      --c-amber: #f79a52; --c-red: #f47077; --c-gray: #9aa5b8;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text);
+    font-family: "PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",sans-serif;
+    -webkit-font-smoothing: antialiased; }
+  .page { max-width: 1180px; margin: 0 auto; padding: 40px 28px 72px; }
+  .head { margin-bottom: 24px; }
+  .head h1 { margin: 0 0 10px; font-size: 27px; font-weight: 700; letter-spacing: -.4px; }
+  .head p { margin: 0; color: var(--text-2); font-size: 13.5px; line-height: 1.75; max-width: 800px; }
+  .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .meta span { font-size: 12px; color: var(--text-2); background: var(--panel);
+    border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; }
+  .meta b { color: var(--text); font-weight: 600; }
+
+  .notice { background: var(--panel); border: 1px solid var(--border);
+    border-left: 3px solid var(--c-amber); border-radius: 12px; padding: 18px 22px;
+    box-shadow: var(--shadow); margin-bottom: 8px; }
+  .notice h2 { margin: 0 0 8px; font-size: 14px; font-weight: 650; }
+  .notice p { margin: 0; font-size: 13px; line-height: 1.8; color: var(--text-2); }
+  .notice b { color: var(--text); }
+
+  .sec { margin-top: 40px; }
+  .sec-title { display: flex; align-items: baseline; gap: 10px; margin: 0 0 8px;
+    padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+  .sec-title h2 { margin: 0; font-size: 16px; font-weight: 650; }
+  .sec-title small { color: var(--text-3); font-size: 12px; }
+  .lead { font-size: 13px; color: var(--text-2); line-height: 1.8; margin: 12px 0 18px; max-width: 860px; }
+
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    padding: 20px 18px; box-shadow: var(--shadow); overflow-x: auto; }
+  .card svg { display: block; width: 100%; height: auto; min-width: 640px; }
+
+  .note-row { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; margin-top: 14px; }
+  @media (max-width: 860px) { .note-row { grid-template-columns: 1fr; } }
+  .note { background: var(--panel-soft); border: 1px solid var(--border);
+    border-radius: 10px; padding: 14px 16px; }
+  .note h3 { margin: 0 0 6px; font-size: 12.5px; font-weight: 650; }
+  .note p { margin: 0; font-size: 12px; line-height: 1.7; color: var(--text-2); }
+  .note code, .inline-code { font-family: ui-monospace,SFMono-Regular,Menlo,monospace;
+    font-size: .92em; padding: 1px 5px; border-radius: 4px; background: var(--panel-soft);
+    border: 1px solid var(--border); color: var(--text); white-space: nowrap; }
+
+  .table-wrap { background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; overflow-x: auto; box-shadow: var(--shadow); }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 720px; }
+  th, td { padding: 12px 16px; text-align: left; border-bottom: 1px solid var(--border);
+    vertical-align: top; line-height: 1.65; }
+  th { font-size: 11.5px; font-weight: 600; color: var(--text-3); background: var(--panel-soft);
+    letter-spacing: .3px; }
+  tr:last-child td { border-bottom: none; }
+  td b { font-weight: 600; }
+  .muted { color: var(--text-2); }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+    margin-right: 6px; vertical-align: 1px; }
+  .tag { display: inline-block; font-size: 10px; font-weight: 600; padding: 1.5px 6px;
+    border-radius: 4px; vertical-align: 1.5px; margin-left: 4px; }
+  .tag.gap { color: var(--c-red); background: color-mix(in srgb,var(--c-red) 12%,transparent);
+    border: 1px solid color-mix(in srgb,var(--c-red) 35%,transparent); }
+  .tag.ok { color: var(--c-teal); background: color-mix(in srgb,var(--c-teal) 12%,transparent);
+    border: 1px solid color-mix(in srgb,var(--c-teal) 35%,transparent); }
+
+  .gap-list { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
+  @media (max-width: 860px) { .gap-list { grid-template-columns: 1fr; } }
+  .gap-item { background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 16px 18px; box-shadow: var(--shadow); }
+  .gap-item h3 { margin: 0 0 8px; font-size: 13px; font-weight: 650; }
+  .gap-item p { margin: 0; font-size: 12px; line-height: 1.75; color: var(--text-2); }
+  .gap-item .path { margin-top: 10px; font-size: 11.5px; color: var(--text-3); }
+  .gap-item .path b { color: var(--text-2); font-weight: 600; }
+
+  .foot { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--border);
+    font-size: 11.5px; color: var(--text-3); line-height: 1.9; }
+  @media print {
+    body { background: #fff; } .card, .table-wrap, .notice, .note, .gap-item { box-shadow: none; }
+    .page { padding: 0; max-width: none; } .sec { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header class="head">
+    <h1>员工权限 · 系统动线图</h1>
+    <p>
+      按「员工入职 → 在职 → 离职」的业务条线，把散落在账号、角色、隐私、变更单、考勤请假加班里的员工权限串成一条线。
+      这张图描述的是<strong>当前系统真实行为</strong>；由于「入职/离职」尚未作为正式业务状态存在，文中用「现状映射」和「关键缺口」明确区分已有能力与待补环节。
+    </p>
+    <div class="meta">
+      <span>梳理日期 <b>2026-11-16</b></span>
+      <span>业务条线 <b>入职 → 在职 → 离职</b></span>
+      <span>角色 <b>12 个 / 3 级</b></span>
+      <span>员工相关接口 <b>13 个</b></span>
+      <span>配套文档 <b>功能全景思维导图</b></span>
+    </div>
+  </header>
+
+  <div class="notice">
+    <h2>一句话结论</h2>
+    <p>
+      系统目前管理的是<b>「账号 + 角色 + 隐私」</b>，不是完整的人事生命周期。
+      新增员工≈入职建档，启用≈在职，停用/删除≈离职；但<b>没有在职/离职业务状态、没有入职/离职日期、没有部门与职位、没有离职交接审批</b>。
+      真正属于「员工权限」核心的是三件事：<b>角色层级判定</b>、<b>隐私信息可见性</b>、<b>人事专员的变更单审批</b>。
+    </p>
+  </div>
+
+  <!-- ==================== 01 全生命周期 ==================== -->
+  <section class="sec">
+    <div class="sec-title">
+      <h2>01 员工全生命周期动线</h2>
+      <small>入职建档 → 在职管理 → 离职处理</small>
+    </div>
+    <p class="lead">
+      三个阶段横向串起员工的系统轨迹。蓝色为活跃期（建档、在职），灰色为退出期（停用/删除）。
+      阶段之间的箭头表示流转方向；底部两行分别标出「现状用什么字段顶替」和「还缺什么」。
+    </p>
+    <div class="card">
+      <svg viewBox="0 0 900 342" role="img" xmlns="http://www.w3.org/2000/svg">
+        <title>员工全生命周期动线</title>
+        <desc>入职建档、在职管理、离职处理三阶段，以及现状映射与关键缺口。</desc>
+        <defs>
+          <marker id="a1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M2 1L8 5L2 9" fill="none" stroke="var(--line-strong)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </marker>
+        </defs>
+        <rect x="30" y="40" width="260" height="200" rx="12" fill="var(--panel-soft)" stroke="var(--c-blue)" stroke-width="0.5"/>
+        <text x="48" y="70" font-size="14" font-weight="500" fill="var(--c-blue)">① 入职建档</text>
+        <text x="48" y="94" font-size="12" fill="var(--text-2)">≈ 新增员工账号</text>
+        <line x1="48" y1="110" x2="272" y2="110" stroke="var(--c-blue)" stroke-width="0.5" stroke-opacity="0.35"/>
+        <text x="48" y="136" font-size="12" fill="var(--text-2)">· 管理级发起新增</text>
+        <text x="48" y="162" font-size="12" fill="var(--text-2)">· POST /system/users</text>
+        <text x="48" y="188" font-size="12" fill="var(--text-2)">· 校验角色·证件·密码</text>
+        <text x="48" y="214" font-size="12" fill="var(--text-2)">· 写入 status=1 启用</text>
+
+        <rect x="320" y="40" width="260" height="200" rx="12" fill="var(--panel-soft)" stroke="var(--c-blue-2)" stroke-width="0.5"/>
+        <text x="338" y="70" font-size="14" font-weight="500" fill="var(--c-blue-2)">② 在职管理</text>
+        <text x="338" y="94" font-size="12" fill="var(--text-2)">账号 · 权限 · 隐私</text>
+        <line x1="338" y1="110" x2="562" y2="110" stroke="var(--c-blue-2)" stroke-width="0.5" stroke-opacity="0.35"/>
+        <text x="338" y="136" font-size="12" fill="var(--text-2)">· 登录需 status=1</text>
+        <text x="338" y="162" font-size="12" fill="var(--text-2)">· token 不带角色</text>
+        <text x="338" y="188" font-size="12" fill="var(--text-2)">· 每次读库判 level</text>
+        <text x="338" y="214" font-size="12" fill="var(--text-2)">· 隐私·变更单·考勤</text>
+
+        <rect x="610" y="40" width="260" height="200" rx="12" fill="var(--panel-soft)" stroke="var(--c-gray)" stroke-width="0.5"/>
+        <text x="628" y="70" font-size="14" font-weight="500" fill="var(--c-gray)">③ 离职处理</text>
+        <text x="628" y="94" font-size="12" fill="var(--text-2)">≈ 停用 / 删除</text>
+        <line x1="628" y1="110" x2="852" y2="110" stroke="var(--c-gray)" stroke-width="0.5" stroke-opacity="0.35"/>
+        <text x="628" y="136" font-size="12" fill="var(--text-2)">· 停用 status=0</text>
+        <text x="628" y="162" font-size="12" fill="var(--text-2)">· 或逻辑删除 deleted=1</text>
+        <text x="628" y="188" font-size="12" fill="var(--text-2)">· 禁止登录 · 数据保留</text>
+        <text x="628" y="214" font-size="12" fill="var(--c-red)">· 缺离职审批流程</text>
+
+        <line x1="292" y1="140" x2="318" y2="140" stroke="var(--line-strong)" stroke-width="1.5" marker-end="url(#a1)"/>
+        <line x1="582" y1="140" x2="608" y2="140" stroke="var(--line-strong)" stroke-width="1.5" marker-end="url(#a1)"/>
+
+        <rect x="30" y="258" width="840" height="64" rx="10" fill="var(--panel-soft)" stroke="var(--border)" stroke-width="0.5"/>
+        <text x="48" y="282" font-size="12" font-weight="500" fill="var(--text)">现状映射</text>
+        <text x="132" y="282" font-size="12" fill="var(--text-2)">新增≈入职 · 启用 status=1≈在职 · 停用 status=0 / 删除 deleted=1≈离职</text>
+        <text x="48" y="308" font-size="12" font-weight="500" fill="var(--c-red)">关键缺口</text>
+        <text x="132" y="308" font-size="12" fill="var(--text-2)">无在职/离职业务状态、无入离职日期、无部门职位、无离职交接审批</text>
+      </svg>
+    </div>
+
+    <div class="note-row">
+      <div class="note">
+        <h3>入职建档</h3>
+        <p>只有管理级（ADMIN/GM）能新增。校验角色合法、身份证校验位、密码≥6、账号唯一；密码 BCrypt 入库。接口 <code>POST /api/system/users</code>。</p>
+      </div>
+      <div class="note">
+        <h3>在职管理</h3>
+        <p>账号、角色、启停用、密码由管理级维护；人事主管可直接改档案；人事专员只能提交变更单。隐私栏仅管理级+人事岗可见。</p>
+      </div>
+      <div class="note">
+        <h3>离职处理</h3>
+        <p>停用（<code>status=0</code>）禁止登录但保留数据；逻辑删除（<code>deleted=1</code>）隐藏账号。两者都只由管理级操作，均不触发交接流程。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 02 权限生效链路 ==================== -->
+  <section class="sec">
+    <div class="sec-title">
+      <h2>02 权限生效链路</h2>
+      <small>token 不带角色，每次请求现读</small>
+    </div>
+    <p class="lead">
+      这是员工权限里最关键的设计：登录下发的 JWT 只含 <code>id / username / realName</code>，不含角色，也不含状态。
+      每个请求到达后由拦截器写入上下文，Service 再用这个 id 从数据库现读当前用户，按 <code>level</code> 判定权限。
+      好处是权限变更即时生效——刚被降级或停用的人，下一个请求就会被拒绝。
+    </p>
+    <div class="card">
+      <svg viewBox="0 0 900 254" role="img" xmlns="http://www.w3.org/2000/svg">
+        <title>权限生效链路与三级能力</title>
+        <desc>登录下发不含角色的 token，每次请求从数据库现读角色并按层级判定能力。</desc>
+        <defs>
+          <marker id="a2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M2 1L8 5L2 9" fill="none" stroke="var(--line-strong)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </marker>
+        </defs>
+        <rect x="30" y="40" width="180" height="70" rx="10" fill="var(--panel-soft)" stroke="var(--c-blue)" stroke-width="0.5"/>
+        <text x="120" y="66" text-anchor="middle" font-size="14" font-weight="500" fill="var(--c-blue)">登录</text>
+        <text x="120" y="88" text-anchor="middle" font-size="12" fill="var(--text-2)">账号密码校验</text>
+        <rect x="245" y="40" width="180" height="70" rx="10" fill="var(--panel-soft)" stroke="var(--c-blue)" stroke-width="0.5"/>
+        <text x="335" y="66" text-anchor="middle" font-size="14" font-weight="500" fill="var(--c-blue)">下发 token</text>
+        <text x="335" y="88" text-anchor="middle" font-size="12" fill="var(--text-2)">仅 id / name</text>
+        <rect x="460" y="40" width="180" height="70" rx="10" fill="var(--panel-soft)" stroke="var(--c-blue)" stroke-width="0.5"/>
+        <text x="550" y="66" text-anchor="middle" font-size="14" font-weight="500" fill="var(--c-blue)">每次请求</text>
+        <text x="550" y="88" text-anchor="middle" font-size="12" fill="var(--text-2)">读库取 role</text>
+        <rect x="675" y="40" width="180" height="70" rx="10" fill="var(--panel-soft)" stroke="var(--c-blue)" stroke-width="0.5"/>
+        <text x="765" y="66" text-anchor="middle" font-size="14" font-weight="500" fill="var(--c-blue)">按 level 判定</text>
+        <text x="765" y="88" text-anchor="middle" font-size="12" fill="var(--text-2)">3 / 2 / 1 放行</text>
+        <line x1="212" y1="75" x2="243" y2="75" stroke="var(--line-strong)" stroke-width="1.5" marker-end="url(#a2)"/>
+        <line x1="427" y1="75" x2="458" y2="75" stroke="var(--line-strong)" stroke-width="1.5" marker-end="url(#a2)"/>
+        <line x1="642" y1="75" x2="673" y2="75" stroke="var(--line-strong)" stroke-width="1.5" marker-end="url(#a2)"/>
+
+        <rect x="30" y="130" width="825" height="44" rx="10" fill="var(--panel-soft)" stroke="var(--border)" stroke-width="0.5"/>
+        <text x="48" y="152" font-size="12" fill="var(--text-2)">token 不含角色 → 刚被降级或停用的人下一个请求立即失效，不必等 token 过期；status=0 还会阻止下次登录</text>
+
+        <rect x="30" y="190" width="265" height="44" rx="10" fill="var(--panel-soft)" stroke="var(--c-blue-2)" stroke-width="0.5"/>
+        <text x="46" y="217" font-size="12.5" font-weight="500" fill="var(--c-blue-2)">管理级 3：管账号 · 看身份证明文</text>
+        <rect x="310" y="190" width="265" height="44" rx="10" fill="var(--panel-soft)" stroke="var(--c-blue-2)" stroke-width="0.5"/>
+        <text x="326" y="217" font-size="12.5" font-weight="500" fill="var(--c-blue-2)">主管级 2：管业务 · 人事主管审批</text>
+        <rect x="590" y="190" width="265" height="44" rx="10" fill="var(--panel-soft)" stroke="var(--c-blue-2)" stroke-width="0.5"/>
+        <text x="606" y="217" font-size="12.5" font-weight="500" fill="var(--c-blue-2)">执行级 1：只读 · 人事专员提单</text>
+      </svg>
+    </div>
+  </section>
+
+  <!-- ==================== 03 变更单审批 ==================== -->
+  <section class="sec">
+    <div class="sec-title">
+      <h2>03 变更单审批动线</h2>
+      <small>人事专员提交 → 人事主管审批 → 通过才写回</small>
+    </div>
+    <p class="lead">
+      员工档案没有「直接改」的旁路给人事专员：专员提交变更单后档案保持原样，主管通过才把整份修改写回。
+      这条动线同时承载了角色调整、状态变更和五类隐私信息的修改，是「员工权限」里唯一的审批闭环。
+    </p>
+    <div class="card">
+      <svg viewBox="0 0 900 300" role="img" xmlns="http://www.w3.org/2000/svg">
+        <title>员工变更单审批动线</title>
+        <desc>专员提交待审批单，档案不变；主管通过写回，驳回或撤销不留改动。</desc>
+        <defs>
+          <marker id="a3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M2 1L8 5L2 9" fill="none" stroke="var(--line-strong)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </marker>
+        </defs>
+        <rect x="30" y="40" width="180" height="76" rx="10" fill="var(--panel-soft)" stroke="var(--c-amber)" stroke-width="0.5"/>
+        <text x="120" y="66" text-anchor="middle" font-size="14" font-weight="500" fill="var(--c-amber)">专员提交</text>
+        <text x="120" y="90" text-anchor="middle" font-size="12" fill="var(--text-2)">P 待审批 · 档案不动</text>
+        <rect x="245" y="40" width="180" height="76" rx="10" fill="var(--panel-soft)" stroke="var(--c-amber)" stroke-width="0.5"/>
+        <text x="335" y="66" text-anchor="middle" font-size="14" font-weight="500" fill="var(--c-amber)">主管审批</text>
+        <text x="335" y="90" text-anchor="middle" font-size="12" fill="var(--text-2)">不可审批自己提交</text>
+        <rect x="460" y="40" width="180" height="76" rx="10" fill="var(--panel-soft)" stroke="var(--c-teal)" stroke-width="0.5"/>
+        <text x="550" y="66" text-anchor="middle" font-size="14" font-weight="500" fill="var(--c-teal)">通过 A</text>
+        <text x="550" y="90" text-anchor="middle" font-size="12" fill="var(--text-2)">整份 after 写回档案</text>
+        <rect x="675" y="40" width="180" height="76" rx="10" fill="var(--panel-soft)" stroke="var(--c-gray)" stroke-width="0.5"/>
+        <text x="765" y="66" text-anchor="middle" font-size="14" font-weight="500" fill="var(--c-gray)">驳回 R / 撤销 C</text>
+        <text x="765" y="90" text-anchor="middle" font-size="12" fill="var(--text-2)">档案不留任何改动</text>
+        <line x1="212" y1="78" x2="243" y2="78" stroke="var(--line-strong)" stroke-width="1.5" marker-end="url(#a3)"/>
+        <line x1="427" y1="78" x2="458" y2="78" stroke="var(--line-strong)" stroke-width="1.5" marker-end="url(#a3)"/>
+        <line x1="427" y1="100" x2="673" y2="100" stroke="var(--line-strong)" stroke-width="1" stroke-dasharray="4 4" marker-end="url(#a3)"/>
+
+        <rect x="30" y="140" width="825" height="140" rx="10" fill="var(--panel-soft)" stroke="var(--border)" stroke-width="0.5"/>
+        <text x="48" y="166" font-size="12" font-weight="500" fill="var(--text)">提交环节</text>
+        <text x="120" y="166" font-size="12" fill="var(--text-2)">仅 HR_STAFF 可提交；before/after 整份 JSON 快照；同一员工同时只允许一张 P 单</text>
+        <text x="48" y="196" font-size="12" font-weight="500" fill="var(--text)">审批环节</text>
+        <text x="120" y="196" font-size="12" fill="var(--text-2)">仅 HR_MANAGER 可审批；通过后先比对 before 与当前档案，不一致则拒绝并要求重提</text>
+        <text x="48" y="226" font-size="12" font-weight="500" fill="var(--text)">并发保护</text>
+        <text x="120" y="226" font-size="12" fill="var(--text-2)">提交与审批各做一次安全校验：不能改自己角色、不能停用自己、最后一个管理级不能降级</text>
+        <text x="48" y="256" font-size="12" font-weight="500" fill="var(--text)">防掩码入库</text>
+        <text x="120" y="256" font-size="12" fill="var(--text-2)">专员看到的是掩码号，填「新身份证号」才覆盖，留空保持原号；掩码永不写进数据库</text>
+      </svg>
+    </div>
+  </section>
+
+  <!-- ==================== 04 角色能力 ==================== -->
+  <section class="sec">
+    <div class="sec-title">
+      <h2>04 角色与能力对照</h2>
+      <small>谁管账号、谁看隐私、谁审批</small>
+    </div>
+    <p class="lead">
+      后端把 12 个角色压成 3 个层级来判定权限（未知角色按 level 1 处理，「宁可少给权限」）；
+      人事岗和物流岗是特例，按角色编码单独放行。前端只根据后端算好的 <code>can*</code> 开关显隐按钮。
+    </p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:176px">层级 / 角色</th>
+            <th style="width:210px">账号操作</th>
+            <th>隐私信息</th>
+            <th>员工变更单</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="dot" style="background:var(--c-red)"></span><b>管理级 3</b><br /><span class="muted">ADMIN / GM</span></td>
+            <td>新增、编辑、删除、重置密码、启停用<span class="tag ok">全部</span></td>
+            <td>身份证号<b>明文</b>，其余字段明文</td>
+            <td>可查看全部变更单</td>
+          </tr>
+          <tr>
+            <td><span class="dot" style="background:var(--c-blue)"></span><b>主管级 2</b><br /><span class="muted">各部门主管</span></td>
+            <td>仅人事主管可直接编辑员工</td>
+            <td>人事主管看身份证<b>掩码</b>，其他主管整块不下发</td>
+            <td><b>人事主管可审批</b>，其余主管不可见</td>
+          </tr>
+          <tr>
+            <td><span class="dot" style="background:var(--c-teal)"></span><b>执行级 1</b><br /><span class="muted">各部门专员</span></td>
+            <td>不能直改员工</td>
+            <td>人事专员看身份证<b>掩码</b>，其他专员整块不下发</td>
+            <td><b>人事专员可提交、看自己、撤销</b></td>
+          </tr>
+          <tr>
+            <td><span class="dot" style="background:var(--c-amber)"></span><b>人事岗</b><span class="tag ok">特例</span></td>
+            <td>主管可直改；专员只能提单</td>
+            <td>两人都能看隐私栏，身份证号仅掩码</td>
+            <td>专员提交 → 主管审批的闭环</td>
+          </tr>
+          <tr>
+            <td><span class="dot" style="background:var(--c-gray)"></span><b>其他角色</b><br /><span class="muted">财务/销售/物流等</span></td>
+            <td>不能操作员工账号</td>
+            <td>整块隐私字段不下发（值为 null）</td>
+            <td>不可见变更单</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ==================== 05 缺口与建议 ==================== -->
+  <section class="sec">
+    <div class="sec-title">
+      <h2>05 现状缺口与补齐建议</h2>
+      <small>如果要做真正的「入职 → 离职」条线</small>
+    </div>
+    <p class="lead">
+      下面四项是把「账号生命周期」升级为「人事生命周期」的最小缺口清单。
+      它们是后续按条线继续梳理和开发时的候选项，<b>当前系统尚无这些能力</b>。
+    </p>
+    <div class="gap-list">
+      <div class="gap-item">
+        <h3> Employment status 业务状态 <span class="tag gap">缺</span></h3>
+        <p>现在只有启用/停用。建议在 <code>sys_user</code> 上区分「在职 / 试用 / 离职」等业务状态，与登录开关 <code>status</code> 解耦：离职禁止登录，但在职状态的展示与统计不受停用影响。</p>
+        <div class="path"><b>影响：</b>SysUser、schema.sql、字典、前端状态下拉、变更单 FIELDS</div>
+      </div>
+      <div class="gap-item">
+        <h3> 入职 / 离职日期 <span class="tag gap">缺</span></h3>
+        <p>建议新增 <code>hire_date</code> / <code>leave_date</code>，作为工龄、在职时长、离职归档的依据。当前连结构化日期都没有，只有 <code>intro</code> 自由文本写「岗位、负责范围」。</p>
+        <div class="path"><b>影响：</b>SysUser、schema.sql、UserSaveRequest、UserVO、变更单 FIELDS</div>
+      </div>
+      <div class="gap-item">
+        <h3> 部门与职位 <span class="tag gap">缺</span></h3>
+        <p>代码注释明确写「项目里没有部门模型」，所以主管看下属只能按角色层级整体放行，无法按部门过滤。补部门字段后，请假、考勤、审批的主管范围才能精确化。</p>
+        <div class="path"><b>影响：</b>sys_user 加部门/职位字段；考勤、请假、加班 Service 的数据范围</div>
+      </div>
+      <div class="gap-item">
+        <h3> 离职交接审批 <span class="tag gap">缺</span></h3>
+        <p>现在离职只是停用或删除，没有交接单。建议复用现有审批骨架做一张离职单：申请 → 主管确认交接 → 管理级归档 → 自动停用账号并收回权限。</p>
+        <div class="path"><b>影响：</b>新表、状态机、Controller/Service、前端页面与消息通知</div>
+      </div>
+    </div>
+  </section>
+
+  <div class="foot">
+    说明：本页与《功能全景思维导图》配套使用，前者看全局模块，本页看员工权限这条业务线。
+    所有结论基于当前代码，未包含规划中功能（已用「缺」标记）。<br />
+    单文件 HTML，可直接用浏览器「打印 → 另存为 PDF」留存。
+  </div>
+
+</div>
+</body>
+</html>

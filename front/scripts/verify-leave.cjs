@@ -3,9 +3,9 @@
  *   1) 字典 / 列表 / 详情 / 统计口径与列表一致
  *   2) 提交：单号格式、天数计算（跨天 / 同一天 4 小时为界）、状态从待审批开始
  *   3) 编辑：仅待审批可改、不能换人、起止时间校验
- *   4) 审批：主管通过 / 驳回必须填原因 / 不能审批自己的单 / 执行级不能审批
+ *   4) 审批：管理员通过 / 驳回必须填原因 / 不能审批自己的单 / 非管理级不能审批
  *   5) 撤销：只能本人、仅待审批、终态不能再操作
- *   6) 数据范围：执行级只看自己提交的单
+ *   6) 数据范围：除管理级（管理员 / 总经理）外，执行级与主管级都只看自己提交的单
  *
  * 跑法：MYSQL_PWD='xxx' node scripts/verify-leave.cjs
  * 依赖：后端 8080 已启动，admin/admin123 可登录
@@ -16,6 +16,7 @@ const BASE = 'http://localhost:8080'
 const TEST_TAG = '【自动验证】'
 const RUN = Date.now().toString().slice(-6)
 const STAFF_USERNAME = `hr_e2e_staff_${RUN}`
+const MANAGER_USERNAME = `hr_e2e_mgr_${RUN}`
 
 let failed = 0
 const check = (ok, label, extra = '') => {
@@ -208,9 +209,77 @@ async function main() {
     `total=${staffPage?.data?.total}`
   )
 
+  /* ---------- 8b. 主管级：同样只能看自己（v2.7 数据隔离收紧） ---------- */
+  const managerUser = await call('POST', '/api/system/users', token, {
+    username: MANAGER_USERNAME,
+    realName: '自动验证主管',
+    password: 'test1234',
+    role: 'SALES_MANAGER',
+    status: 1,
+    remark: TEST_TAG + '临时账号'
+  })
+  check(managerUser?.code === 200, '创建临时主管级账号', JSON.stringify(managerUser))
+  const managerId = managerUser?.data
+  const managerToken = await loginAs(MANAGER_USERNAME, 'test1234')
+  check(!!managerToken, '临时主管账号可登录')
+
+  const managerOwn = await call('POST', '/api/leave', managerToken, {
+    leaveType: 'A',
+    startTime: `${daysAgo(46)}T09:00:00`,
+    endTime: `${daysAgo(46)}T18:00:00`,
+    reason: TEST_TAG + '主管自己的事假'
+  })
+  check(managerOwn?.code === 200, '主管可提交自己的请假', JSON.stringify(managerOwn))
+
+  const managerPage = await call('GET', '/api/leave/page?page=1&size=100', managerToken)
+  const managerOnlySelf = (managerPage?.data?.records || []).every((r) => r.userId === managerId)
+  check(
+    managerPage?.code === 200 && managerOnlySelf && managerPage.data.total >= 1,
+    '主管只看自己提交的单（看不到下属 / 他人的申请）',
+    `total=${managerPage?.data?.total}`
+  )
+
+  // 别人的单：详情、审批、代提三条路都堵死
+  const managerSeeOther = await call('GET', `/api/leave/${staffLeave?.data}`, managerToken)
+  check(managerSeeOther?.code === 403, '主管看不到他人的请假详情（403）', JSON.stringify(managerSeeOther))
+
+  const managerApprove = await call('PUT', `/api/leave/${staffLeave?.data}/approve`, managerToken, { result: 'A' })
+  check(
+    managerApprove?.code === 403 && /管理员或总经理/.test(managerApprove.message || ''),
+    '主管不能审批他人的请假（403，审批权收归管理级）',
+    JSON.stringify(managerApprove)
+  )
+
+  const managerProxy = await call('POST', '/api/leave', managerToken, {
+    userId: staffId,
+    leaveType: 'A',
+    startTime: `${daysAgo(46)}T09:00:00`,
+    endTime: `${daysAgo(46)}T18:00:00`,
+    reason: TEST_TAG + '主管代提'
+  })
+  check(managerProxy?.code === 403, '主管不能代他人提交（403）', JSON.stringify(managerProxy))
+
+  const managerSummary = await call('GET', '/api/leave/summary', managerToken)
+  const managerPending = await call('GET', '/api/leave/page?page=1&size=1&status=P', managerToken)
+  check(
+    typeof managerSummary?.data?.pendingCount === 'number' &&
+      managerSummary.data.pendingCount === managerPending?.data?.total,
+    '主管的统计卡口径与自己的列表一致',
+    `${managerSummary?.data?.pendingCount} vs ${managerPending?.data?.total}`
+  )
+
+  // 管理级仍然看得到全局，且能看到主管刚提交的单
+  const adminPage = await call('GET', '/api/leave/page?page=1&size=100', token)
+  check(
+    adminPage?.data?.total > managerPage?.data?.total &&
+      (adminPage?.data?.records || []).some((r) => r.userId === managerId),
+    '管理员仍能看到全部员工的申请',
+    `admin=${adminPage?.data?.total} 主管=${managerPage?.data?.total}`
+  )
+
   // 主管审批通过
   const approved = await call('PUT', `/api/leave/${staffLeave?.data}/approve`, token, { result: 'A', remark: '测试通过' })
-  check(approved?.code === 200, '主管审批通过成功', JSON.stringify(approved))
+  check(approved?.code === 200, '管理员审批通过成功', JSON.stringify(approved))
   const approvedDetail = await call('GET', `/api/leave/${staffLeave?.data}`, token)
   check(approvedDetail?.data?.status === 'A', '通过后状态为 A', approvedDetail?.data?.status)
   check(approvedDetail?.data?.canCancel === false, '通过后本人也不能撤销')
@@ -260,6 +329,7 @@ async function main() {
 
   /* ---------- 12. 清理 ---------- */
   if (staffId) await call('DELETE', `/api/system/users/${staffId}`, token)
+  if (managerId) await call('DELETE', `/api/system/users/${managerId}`, token)
   cleanup()
 
   console.log('\n' + (failed === 0 ? '全部通过' : `失败 ${failed} 项`))
@@ -273,7 +343,7 @@ function cleanup() {
   }
   const sql = [
     `DELETE FROM leave_apply WHERE reason LIKE '${TEST_TAG}%'`,
-    `DELETE FROM sys_user WHERE username = '${STAFF_USERNAME}'`
+    `DELETE FROM sys_user WHERE username IN ('${STAFF_USERNAME}', '${MANAGER_USERNAME}')`
   ].join('; ')
   try {
     execSync(`mysql -uroot figure_erp -e "${sql}"`, { env: process.env, stdio: 'pipe' })

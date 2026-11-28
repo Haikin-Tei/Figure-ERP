@@ -64,6 +64,7 @@ async function loginApi(username, password) {
   }
 
   const createdUsers = []
+  const seededTodos = []
   let adminToken = ''
 
   async function uiLogin(username, password) {
@@ -97,6 +98,17 @@ async function loginApi(username, password) {
       if (r?.code === 200) createdUsers.push({ id: r.data, ...a })
     }
     check(createdUsers.length === ACCOUNTS.length, `创建 ${ACCOUNTS.length} 个测试账号`)
+
+    /* 演示待办的计划日期是写死的，跑测试这天不一定还是「今天」，
+       所以自己造 3 条今天的待办，保证「今日待办列表」有内容可断言，跑完删掉 */
+    for (let i = 1; i <= 3; i++) {
+      const r = await call('POST', '/api/todo', adminToken, {
+        title: `E2E今日待办-${RUN}-${i}`,
+        priority: 'N'
+      })
+      if (r?.code === 200) seededTodos.push(r.data)
+    }
+    check(seededTodos.length === 3, `预置 ${seededTodos.length} 条今日待办`)
 
     /* ---------- 1. 管理员进工作台 ---------- */
     console.log('\n[1] 管理员登录 → 工作台')
@@ -233,6 +245,8 @@ async function loginApi(username, password) {
     if (leftovers?.data?.records) {
       for (const t of leftovers.data.records) await call('DELETE', `/api/todo/${t.id}`, adminToken)
     }
+    // 预置的今日待办按 id 删干净，别把 admin 的今日列表留脏
+    for (const id of seededTodos) await call('DELETE', `/api/todo/${id}`, adminToken)
 
     await browser.close()
     console.log(`\n结果：通过 ${total - fails.length} 项，失败 ${fails.length} 项`)

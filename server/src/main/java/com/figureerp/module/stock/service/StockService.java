@@ -4,7 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.figureerp.common.exception.BusinessException;
 import com.figureerp.common.result.PageResult;
+import com.figureerp.common.result.ResultCode;
 import com.figureerp.module.product.entity.FigureProduct;
 import com.figureerp.module.product.mapper.FigureProductMapper;
 import com.figureerp.module.stock.converter.StockConverter;
@@ -13,11 +15,14 @@ import com.figureerp.module.stock.entity.InboundItem;
 import com.figureerp.module.stock.entity.InboundOrder;
 import com.figureerp.module.stock.entity.Shelf;
 import com.figureerp.module.stock.entity.Stock;
+import com.figureerp.module.stock.entity.TransferItem;
+import com.figureerp.module.stock.entity.TransferOrder;
 import com.figureerp.module.stock.entity.Warehouse;
 import com.figureerp.module.stock.mapper.ShelfMapper;
 import com.figureerp.module.stock.mapper.StockMapper;
 import com.figureerp.module.stock.mapper.WarehouseMapper;
 import com.figureerp.module.stock.vo.StockLocationVO;
+import com.figureerp.module.stock.vo.StockRowVO;
 import com.figureerp.module.stock.vo.StockSummaryVO;
 import com.figureerp.module.stock.vo.StockVO;
 import lombok.RequiredArgsConstructor;
@@ -182,7 +187,9 @@ public class StockService {
             if (qty <= 0) {
                 continue;
             }
-            Stock existing = findRow(item.getProductId(), order.getWarehouseId(), order.getShelfId());
+            // 库位以明细行为准：一张单的货可以分布在多个货架
+            Long shelfId = shelfOf(item, order);
+            Stock existing = findRow(item.getProductId(), order.getWarehouseId(), shelfId);
 
             if (existing == null) {
                 Stock stock = new Stock();
@@ -191,13 +198,13 @@ public class StockService {
                 stock.setProductCode(item.getProductCode());
                 stock.setBrand(lookupBrand(item.getProductId()));
                 stock.setWarehouseId(order.getWarehouseId());
-                stock.setShelfId(order.getShelfId());
+                stock.setShelfId(shelfId);
                 stock.setQuantity(qty);
                 stock.setTotalCost(costOf(item, qty, 0, BigDecimal.ZERO));
                 stock.setLastInboundTime(order.getInboundTime());
                 stockMapper.insert(stock);
                 log.info("新增库存行: product={} 仓库={} 货架={} 数量={} 成本={}",
-                        item.getProductId(), order.getWarehouseId(), order.getShelfId(),
+                        item.getProductId(), order.getWarehouseId(), shelfId,
                         stock.getQuantity(), stock.getTotalCost());
             } else {
                 int oldQty = existing.getQuantity() == null ? 0 : existing.getQuantity();
@@ -235,10 +242,11 @@ public class StockService {
             if (qty <= 0) {
                 continue;
             }
-            Stock existing = findRow(item.getProductId(), order.getWarehouseId(), order.getShelfId());
+            Long shelfId = shelfOf(item, order);
+            Stock existing = findRow(item.getProductId(), order.getWarehouseId(), shelfId);
             if (existing == null) {
                 log.warn("作废回退库存时找不到库存行，跳过: product={} 仓库={} 货架={}",
-                        item.getProductId(), order.getWarehouseId(), order.getShelfId());
+                        item.getProductId(), order.getWarehouseId(), shelfId);
                 continue;
             }
 
@@ -261,6 +269,321 @@ public class StockService {
                         existing.getId(), oldQty, remain, oldCost, newCost);
             }
         }
+    }
+
+    /* ================= 出库 / 转储 引起的库存变动 ================= */
+
+    /**
+     * 出库：按明细扣减对应库位的库存，库存不足直接拦下（整单回滚）。
+     * <p>
+     * 成本按「源库位当前加权均价」结转，并回填到明细的 unitPrice / amount：
+     * 出库单不填售价，单据上记的就是这笔货的成本，作废时按同一金额加回，账能对上。
+     * <p>
+     * 由 {@code InboundService.create} 在 direction = OUT 时同一事务内调用。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void applyOutbound(InboundOrder order, List<InboundItem> items) {
+        if (items == null || items.isEmpty()) {
+            return;
+        }
+        for (InboundItem item : items) {
+            int qty = item.getQuantity() == null ? 0 : item.getQuantity();
+            if (qty <= 0) {
+                continue;
+            }
+            Long shelfId = shelfOf(item, order);
+            Stock existing = findRow(item.getProductId(), order.getWarehouseId(), shelfId);
+            int available = existing == null || existing.getQuantity() == null ? 0 : existing.getQuantity();
+            if (available < qty) {
+                throw new BusinessException(ResultCode.BUSINESS_ERROR,
+                        "「" + item.getProductName() + "」在货架 " + shelfCodeOf(shelfId)
+                                + " 只有 " + available + " 件，不够出库 " + qty + " 件");
+            }
+
+            BigDecimal oldCost = existing.getTotalCost() == null ? BigDecimal.ZERO : existing.getTotalCost();
+            // 整行出完就把成本全额带走，避免「金额 / 数量」除不尽留下几分钱挂在空行上
+            BigDecimal outCost = (qty == available)
+                    ? oldCost
+                    : oldCost.multiply(BigDecimal.valueOf(qty))
+                    .divide(BigDecimal.valueOf(available), 2, RoundingMode.HALF_UP);
+            item.setUnitPrice(outCost.divide(BigDecimal.valueOf(qty), 2, RoundingMode.HALF_UP));
+            item.setAmount(outCost);
+
+            int remain = available - qty;
+            if (remain <= 0) {
+                // 出完就删行：库存页不展示 0 件的空行
+                stockMapper.deleteById(existing.getId());
+                log.info("出库出完删行: stockId={} 商品={} 出库={}", existing.getId(), item.getProductId(), qty);
+            } else {
+                stockMapper.update(null, Wrappers.<Stock>lambdaUpdate()
+                        .eq(Stock::getId, existing.getId())
+                        .set(Stock::getQuantity, remain)
+                        .set(Stock::getTotalCost, oldCost.subtract(outCost).max(BigDecimal.ZERO)));
+                log.info("出库扣减库存: stockId={} 数量 {} → {} 成本 {} → {}",
+                        existing.getId(), available, remain, oldCost, oldCost.subtract(outCost));
+            }
+        }
+    }
+
+    /**
+     * 出库单作废：按明细把数量与成本原样加回。
+     * <p>
+     * 加回用的是作废那一刻单据上记的 unitPrice，不是当前均价 —— 中间入过货的话均价已经变了。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void revertOutbound(InboundOrder order, List<InboundItem> items) {
+        if (items == null || items.isEmpty()) {
+            return;
+        }
+        for (InboundItem item : items) {
+            int qty = item.getQuantity() == null ? 0 : item.getQuantity();
+            if (qty <= 0) {
+                continue;
+            }
+            BigDecimal backCost = item.getAmount() != null
+                    ? item.getAmount()
+                    : (item.getUnitPrice() == null ? BigDecimal.ZERO
+                    : item.getUnitPrice().multiply(BigDecimal.valueOf(qty)).setScale(2, RoundingMode.HALF_UP));
+
+            Long shelfId = shelfOf(item, order);
+            Stock existing = findRow(item.getProductId(), order.getWarehouseId(), shelfId);
+            if (existing == null) {
+                Stock stock = new Stock();
+                stock.setProductId(item.getProductId());
+                stock.setProductName(item.getProductName());
+                stock.setProductCode(item.getProductCode());
+                stock.setBrand(lookupBrand(item.getProductId()));
+                stock.setWarehouseId(order.getWarehouseId());
+                stock.setShelfId(shelfId);
+                stock.setQuantity(qty);
+                stock.setTotalCost(backCost);
+                stockMapper.insert(stock);
+                log.info("出库作废新建库存行: 商品={} 数量={} 成本={}", item.getProductId(), qty, backCost);
+            } else {
+                int oldQty = existing.getQuantity() == null ? 0 : existing.getQuantity();
+                BigDecimal oldCost = existing.getTotalCost() == null ? BigDecimal.ZERO : existing.getTotalCost();
+                stockMapper.update(null, Wrappers.<Stock>lambdaUpdate()
+                        .eq(Stock::getId, existing.getId())
+                        .set(Stock::getQuantity, oldQty + qty)
+                        .set(Stock::getTotalCost, oldCost.add(backCost)));
+                log.info("出库作废加回库存: stockId={} 数量 {} → {} 成本 {} → {}",
+                        existing.getId(), oldQty, oldQty + qty, oldCost, oldCost.add(backCost));
+            }
+        }
+    }
+
+    /**
+     * 转储：源库位减、目标库位加，库存总量不变，成本按源库位均价结转。
+     * <p>由 {@code TransferService.create} 在同一事务内调用，任一明细库存不足则整单回滚。</p>
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void applyTransfer(TransferOrder order, List<TransferItem> items) {
+        if (items == null || items.isEmpty()) {
+            return;
+        }
+        for (TransferItem item : items) {
+            int qty = item.getQuantity() == null ? 0 : item.getQuantity();
+            if (qty <= 0) {
+                continue;
+            }
+
+            Stock from = findRow(item.getProductId(), order.getFromWarehouseId(), order.getFromShelfId());
+            int available = from == null || from.getQuantity() == null ? 0 : from.getQuantity();
+            if (available < qty) {
+                throw new BusinessException(ResultCode.BUSINESS_ERROR,
+                        "「" + item.getProductName() + "」在源库位只有 " + available + " 件，不够转储 " + qty + " 件");
+            }
+
+            BigDecimal fromCost = from.getTotalCost() == null ? BigDecimal.ZERO : from.getTotalCost();
+            BigDecimal moveCost = (qty == available)
+                    ? fromCost
+                    : fromCost.multiply(BigDecimal.valueOf(qty))
+                    .divide(BigDecimal.valueOf(available), 2, RoundingMode.HALF_UP);
+            item.setUnitCost(moveCost.divide(BigDecimal.valueOf(qty), 2, RoundingMode.HALF_UP));
+            item.setAmount(moveCost);
+
+            // 源：减
+            int remain = available - qty;
+            if (remain <= 0) {
+                stockMapper.deleteById(from.getId());
+            } else {
+                stockMapper.update(null, Wrappers.<Stock>lambdaUpdate()
+                        .eq(Stock::getId, from.getId())
+                        .set(Stock::getQuantity, remain)
+                        .set(Stock::getTotalCost, fromCost.subtract(moveCost).max(BigDecimal.ZERO)));
+            }
+
+            // 目标：加（没有行就建一行）
+            Stock to = findRow(item.getProductId(), order.getToWarehouseId(), order.getToShelfId());
+            if (to == null) {
+                Stock stock = new Stock();
+                stock.setProductId(item.getProductId());
+                stock.setProductName(item.getProductName());
+                stock.setProductCode(item.getProductCode());
+                stock.setBrand(lookupBrand(item.getProductId()));
+                stock.setWarehouseId(order.getToWarehouseId());
+                stock.setShelfId(order.getToShelfId());
+                stock.setQuantity(qty);
+                stock.setTotalCost(moveCost);
+                stockMapper.insert(stock);
+            } else {
+                int oldQty = to.getQuantity() == null ? 0 : to.getQuantity();
+                BigDecimal oldCost = to.getTotalCost() == null ? BigDecimal.ZERO : to.getTotalCost();
+                stockMapper.update(null, Wrappers.<Stock>lambdaUpdate()
+                        .eq(Stock::getId, to.getId())
+                        .set(Stock::getQuantity, oldQty + qty)
+                        .set(Stock::getTotalCost, oldCost.add(moveCost))
+                        .set(Stock::getProductName, item.getProductName())
+                        .set(Stock::getProductCode, item.getProductCode()));
+            }
+            log.info("转储: 商品={} 数量={} 成本={} 源仓库={}/{} → 目标仓库={}/{}",
+                    item.getProductId(), qty, moveCost,
+                    order.getFromWarehouseId(), order.getFromShelfId(),
+                    order.getToWarehouseId(), order.getToShelfId());
+        }
+    }
+
+    /**
+     * 转储作废：目标库位减回去、源库位加回来。
+     * <p>
+     * 目标库位必须还有这么多货，否则说明转过去之后又被出库 / 转走了，
+     * 这时强行回滚会凭空造出库存，所以直接拦下并提示先处理下游单据。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void revertTransfer(TransferOrder order, List<TransferItem> items) {
+        if (items == null || items.isEmpty()) {
+            return;
+        }
+        for (TransferItem item : items) {
+            int qty = item.getQuantity() == null ? 0 : item.getQuantity();
+            if (qty <= 0) {
+                continue;
+            }
+            BigDecimal backCost = item.getAmount() == null ? BigDecimal.ZERO : item.getAmount();
+
+            Stock to = findRow(item.getProductId(), order.getToWarehouseId(), order.getToShelfId());
+            int available = to == null || to.getQuantity() == null ? 0 : to.getQuantity();
+            if (available < qty) {
+                throw new BusinessException(ResultCode.BUSINESS_ERROR,
+                        "「" + item.getProductName() + "」在目标库位只剩 " + available + " 件，"
+                                + "转储后被出库或再次转走了，请先处理后续单据再作废本单");
+            }
+            int remain = available - qty;
+            if (remain <= 0) {
+                stockMapper.deleteById(to.getId());
+            } else {
+                BigDecimal toCost = to.getTotalCost() == null ? BigDecimal.ZERO : to.getTotalCost();
+                stockMapper.update(null, Wrappers.<Stock>lambdaUpdate()
+                        .eq(Stock::getId, to.getId())
+                        .set(Stock::getQuantity, remain)
+                        .set(Stock::getTotalCost, toCost.subtract(backCost).max(BigDecimal.ZERO)));
+            }
+
+            Stock from = findRow(item.getProductId(), order.getFromWarehouseId(), order.getFromShelfId());
+            if (from == null) {
+                Stock stock = new Stock();
+                stock.setProductId(item.getProductId());
+                stock.setProductName(item.getProductName());
+                stock.setProductCode(item.getProductCode());
+                stock.setBrand(lookupBrand(item.getProductId()));
+                stock.setWarehouseId(order.getFromWarehouseId());
+                stock.setShelfId(order.getFromShelfId());
+                stock.setQuantity(qty);
+                stock.setTotalCost(backCost);
+                stockMapper.insert(stock);
+            } else {
+                int oldQty = from.getQuantity() == null ? 0 : from.getQuantity();
+                BigDecimal oldCost = from.getTotalCost() == null ? BigDecimal.ZERO : from.getTotalCost();
+                stockMapper.update(null, Wrappers.<Stock>lambdaUpdate()
+                        .eq(Stock::getId, from.getId())
+                        .set(Stock::getQuantity, oldQty + qty)
+                        .set(Stock::getTotalCost, oldCost.add(backCost)));
+            }
+            log.info("转储作废回滚: 商品={} 数量={} 成本={}", item.getProductId(), qty, backCost);
+        }
+    }
+
+    /** 某手办在指定库位的可用件数，供出库 / 转储表单做前端提示与后端二次校验 */
+    public int availableQuantity(Long productId, Long warehouseId, Long shelfId) {
+        Stock row = findRow(productId, warehouseId, shelfId);
+        return row == null || row.getQuantity() == null ? 0 : row.getQuantity();
+    }
+
+    /**
+     * 只读地取一行库存，供出库 / 转储在「商品档案已下架但货还在库里」时回退到库存快照。
+     * <p>不改任何状态，纯查询；写操作请走 applyOutbound / applyTransfer。</p>
+     */
+    public Stock findStockRow(Long productId, Long warehouseId, Long shelfId) {
+        return findRow(productId, warehouseId, shelfId);
+    }
+
+    /**
+     * 某库位上的库存行列表，供出库 / 转储表单「先选库位、再从这里的货里挑」。
+     * <p>
+     * warehouseId 必填；shelfId 传 null 表示该仓库全部货架（前端让用户再选具体货架）。
+     * 只返回在库件数 &gt; 0 的行 —— 0 件的空行对选货没有意义。
+     * 商品档案已删除的行也会返回，并标 {@code productOffline = true}，否则下架货永远清不掉。
+     */
+    public List<StockRowVO> rows(Long warehouseId, Long shelfId, String keyword) {
+        LambdaQueryWrapper<Stock> w = Wrappers.<Stock>lambdaQuery()
+                .eq(Stock::getWarehouseId, warehouseId)
+                .gt(Stock::getQuantity, 0);
+        if (shelfId != null) {
+            w.eq(Stock::getShelfId, shelfId);
+        }
+        if (StringUtils.hasText(keyword)) {
+            String kw = keyword.trim();
+            w.and(x -> x.like(Stock::getProductName, kw)
+                    .or().like(Stock::getProductCode, kw)
+                    .or().like(Stock::getBrand, kw));
+        }
+        w.orderByAsc(Stock::getProductId).orderByAsc(Stock::getId);
+
+        List<Stock> list = stockMapper.selectList(w);
+        if (list.isEmpty()) {
+            return List.of();
+        }
+
+        Warehouse warehouse = warehouseMapper.selectById(warehouseId);
+        Set<Long> shelfIds = collect(list, Stock::getShelfId);
+        Map<Long, Shelf> shelves = shelfIds.isEmpty() ? Map.of()
+                : shelfMapper.selectBatchIds(shelfIds).stream()
+                .collect(Collectors.toMap(Shelf::getId, Function.identity()));
+        // 商品档案被逻辑删除后这里查不到，据此判断「已下架」
+        Map<Long, FigureProduct> products = loadProductsByIds(collect(list, Stock::getProductId));
+
+        List<StockRowVO> result = new ArrayList<>(list.size());
+        for (Stock s : list) {
+            StockRowVO vo = new StockRowVO();
+            vo.setId(s.getId());
+            vo.setProductId(s.getProductId());
+            vo.setProductName(s.getProductName());
+            vo.setProductCode(s.getProductCode());
+            vo.setBrand(s.getBrand());
+            vo.setWarehouseId(s.getWarehouseId());
+            vo.setWarehouseName(warehouse == null ? null : warehouse.getWarehouseName());
+            vo.setShelfId(s.getShelfId());
+            if (s.getShelfId() != null) {
+                Shelf shelf = shelves.get(s.getShelfId());
+                vo.setShelfCode(shelf == null ? null : shelf.getShelfCode());
+            }
+            int qty = s.getQuantity() == null ? 0 : s.getQuantity();
+            BigDecimal cost = s.getTotalCost() == null ? BigDecimal.ZERO : s.getTotalCost();
+            vo.setQuantity(qty);
+            vo.setAmount(cost);
+            vo.setAvgCost(qty > 0 ? cost.divide(BigDecimal.valueOf(qty), 2, RoundingMode.HALF_UP) : BigDecimal.ZERO);
+            vo.setProductOffline(!products.containsKey(s.getProductId()));
+            result.add(vo);
+        }
+        return result;
+    }
+
+    private Map<Long, FigureProduct> loadProductsByIds(Set<Long> ids) {
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return productMapper.selectBatchIds(ids).stream()
+                .collect(Collectors.toMap(FigureProduct::getId, Function.identity()));
     }
 
     /* ================= 内部方法 ================= */
@@ -308,6 +631,23 @@ public class StockService {
             w.eq(Stock::getShelfId, shelfId);
         }
         return stockMapper.selectOne(w.last("LIMIT 1"));
+    }
+
+    /**
+     * 明细行上的货架优先，其次回退主表快照。
+     * <p>一张单允许明细分布在不同货架；老单据（明细没写货架）仍靠主表定位，不会算错库位。
+     */
+    private static Long shelfOf(InboundItem item, InboundOrder order) {
+        return item.getShelfId() != null ? item.getShelfId() : order.getShelfId();
+    }
+
+    /** 报错文案用：货架 id → 编号；空或已删货架给「未指定货架」 */
+    private String shelfCodeOf(Long shelfId) {
+        if (shelfId == null) {
+            return "未指定货架";
+        }
+        Shelf shelf = shelfMapper.selectById(shelfId);
+        return shelf == null ? "未指定货架" : shelf.getShelfCode();
     }
 
     /** 品牌快照取自商品档案（商品已被删时返回 null，前端展示占位） */

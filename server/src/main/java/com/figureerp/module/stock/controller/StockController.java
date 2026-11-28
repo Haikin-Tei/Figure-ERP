@@ -5,6 +5,7 @@ import com.figureerp.common.result.Result;
 import com.figureerp.module.stock.dto.StockQuery;
 import com.figureerp.module.stock.service.StockService;
 import com.figureerp.module.stock.vo.StockLocationVO;
+import com.figureerp.module.stock.vo.StockRowVO;
 import com.figureerp.module.stock.vo.StockSummaryVO;
 import com.figureerp.module.stock.vo.StockVO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -14,6 +15,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -21,7 +23,7 @@ import java.util.List;
 /**
  * 库存查询接口（库存管理 → 手办列表 页面使用）。
  * <p>
- * 只读：库存由入库单确认 / 作废驱动，不提供手工维护接口。
+ * 只读：库存由出入库单确认 / 作废 / 转储驱动，不提供手工维护接口。
  * 查询对所有登录用户开放。
  */
 @Tag(name = "库存查询", description = "在库库存：按手办汇总、库位明细、顶部统计")
@@ -48,5 +50,15 @@ public class StockController {
     @GetMapping("/{productId}/locations")
     public Result<List<StockLocationVO>> locations(@PathVariable Long productId) {
         return Result.success(stockService.locations(productId));
+    }
+
+    @Operation(summary = "查询某库位上的库存行",
+            description = "出库 / 转储表单选货用：先选仓库（可再选货架），拿这里返回的手办清单与可用量；"
+                    + "商品档案已下架的库存也会返回并标记 productOffline")
+    @GetMapping("/rows")
+    public Result<List<StockRowVO>> rows(@RequestParam Long warehouseId,
+                                        @RequestParam(required = false) Long shelfId,
+                                        @RequestParam(required = false) String keyword) {
+        return Result.success(stockService.rows(warehouseId, shelfId, keyword));
     }
 }

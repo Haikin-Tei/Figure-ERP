@@ -130,11 +130,103 @@ public enum UserRole {
         return HR_MANAGER.code.equals(code) || HR_STAFF.code.equals(code);
     }
 
+    /** 人事主管：人事专员提交的员工档案变更由他审批，也可直接编辑员工 */
+    public static boolean isHrManager(String code) {
+        return HR_MANAGER.code.equals(code);
+    }
+
+    /** 人事专员：员工档案变更的发起人，本人不能直接改员工档案 */
+    public static boolean isHrStaff(String code) {
+        return HR_STAFF.code.equals(code);
+    }
+
+    /**
+     * 物流岗：物流主管 / 物流专员。
+     * <p>
+     * 物流价格维护是「发起变更」而不是直接改价，执行级的物流专员也要能提交，
+     * 所以不能用 {@link #canManage} 挡人 —— 那个会把他挡在门外。
+     */
+    public static boolean isLogistics(String code) {
+        return LOGISTICS_MANAGER.code.equals(code) || LOGISTICS_STAFF.code.equals(code);
+    }
+
+    /** 物流主管：物流专员提交的变更由他审批 */
+    public static boolean isLogisticsManager(String code) {
+        return LOGISTICS_MANAGER.code.equals(code);
+    }
+
     /** 所有管理级角色编码，用于「至少保留一个管理级账号」这类查询 */
     public static List<String> adminCodes() {
         return Arrays.stream(values())
                 .filter(role -> role.level >= LEVEL_ADMIN)
                 .map(UserRole::getCode)
                 .toList();
+    }
+
+    /* ================= 请假 / 加班审批链 ================= */
+
+    /**
+     * 申请人角色 → 应该由哪一级角色审批。
+     * <p>
+     * 专员找本部门主管，各部门主管找总经理，总经理找管理员。
+     * 通用角色 {@code STAFF} 归通用主管 {@code MANAGER} 管，保证存量账号也能走通。
+     * <p>
+     * 这是用角色编码推导的「部门」关系，不是真正的组织架构；等 sys_user 有了部门 /
+     * 汇报关系字段，应改成按实际主管查询。
+     */
+    public static String approverRoleOf(String applicantRole) {
+        return switch (applicantRole == null ? "" : applicantRole) {
+            case "SALES_STAFF" -> SALES_MANAGER.code;
+            case "FINANCE_STAFF" -> FINANCE_MANAGER.code;
+            case "LOGISTICS_STAFF" -> LOGISTICS_MANAGER.code;
+            case "HR_STAFF" -> HR_MANAGER.code;
+            case "STAFF" -> MANAGER.code;
+            case "SALES_MANAGER", "FINANCE_MANAGER", "LOGISTICS_MANAGER", "HR_MANAGER", "MANAGER" -> GM.code;
+            default -> ADMIN.code;
+        };
+    }
+
+    /** 应审批角色的中文名，用于提示「这张单应由销售主管审批」 */
+    public static String approverLabelOf(String applicantRole) {
+        return labelOf(approverRoleOf(applicantRole));
+    }
+
+    /**
+     * 某主管能管到的下属角色，用于列表 / 统计的数据范围。
+     * <p>
+     * 与 {@link #approverRoleOf} 互为反向映射。返回空列表表示「不按下属圈定」：
+     * 管理级看全部、执行级只看自己，由调用方分别处理。
+     */
+    public static List<String> subordinateRolesOf(String managerRole) {
+        return switch (managerRole == null ? "" : managerRole) {
+            case "SALES_MANAGER" -> List.of(SALES_STAFF.code);
+            case "FINANCE_MANAGER" -> List.of(FINANCE_STAFF.code);
+            case "LOGISTICS_MANAGER" -> List.of(LOGISTICS_STAFF.code);
+            case "HR_MANAGER" -> List.of(HR_STAFF.code);
+            case "MANAGER" -> List.of(STAFF.code);
+            default -> List.of();
+        };
+    }
+
+    /**
+     * 当前角色能不能审批这张单。
+     * <ul>
+     *   <li>任何角色都不能审批自己提交的单，避免自批自过；</li>
+     *   <li>管理员是超级审批人，可以审批所有单；</li>
+     *   <li>管理级之间可以互审：总经理的单由管理员审，管理员的单由总经理审；</li>
+     *   <li>其余情况必须正好命中 {@link #approverRoleOf} 算出的那一级。</li>
+     * </ul>
+     */
+    public static boolean canApproveApply(String approverRole, String applicantRole, boolean isSelf) {
+        if (isSelf) {
+            return false;
+        }
+        if (ADMIN.code.equals(approverRole)) {
+            return true;
+        }
+        if (isAdmin(approverRole) && isAdmin(applicantRole)) {
+            return true;
+        }
+        return approverRoleOf(applicantRole).equals(approverRole);
     }
 }

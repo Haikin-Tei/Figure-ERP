@@ -92,7 +92,8 @@ async function main() {
     '统计：待入库单数与列表一致', `${s?.pendingCount} vs ${pendingPage?.data?.total}`)
 
   const monthPrefix = today.slice(0, 7)
-  const confirmedPage = await call('GET', '/api/inbound/page?page=1&size=200&status=C', token)
+  // 必须带 direction=IN：出库单的 status 同样是 C，不筛方向会把出库也算进「本月入库」
+  const confirmedPage = await call('GET', '/api/inbound/page?page=1&size=200&direction=IN&status=C', token)
   const monthConfirmed = (confirmedPage?.data?.records || [])
     .filter((o) => (o.inboundTime || '').startsWith(monthPrefix))
   const expectQty = monthConfirmed.reduce((sum, o) => sum + (o.totalQuantity || 0), 0)
@@ -103,8 +104,10 @@ async function main() {
   check(Math.abs(Number(s?.monthAmount) - expectAmount) < 0.01,
     '统计：本月入库金额与明细一致', `${s?.monthAmount} vs ${expectAmount}`)
 
-  const draft = list.find((o) => o.status === 'D')
-  check(!!draft, '列表里存在待入库单')
+  // 列表首页按时间倒序，草稿可能被新单挤出第一页，单独按状态查一张
+  const draftPage = await call('GET', '/api/inbound/page?page=1&size=1&status=D', token)
+  const draft = (draftPage?.data?.records || [])[0]
+  check(!!draft, '存在待入库单', draft?.inboundNo || '无')
 
   const detail = await call('GET', `/api/inbound/${draft.id}`, token)
   check(detail?.code === 200 && detail.data.items?.length === 2, '详情返回 2 条明细', JSON.stringify(detail?.data?.items?.length))

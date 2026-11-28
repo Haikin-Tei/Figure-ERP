@@ -9,11 +9,10 @@ import com.figureerp.common.exception.BusinessException;
 import com.figureerp.common.result.PageResult;
 import com.figureerp.common.result.ResultCode;
 import com.figureerp.module.logistics.converter.LogisticsPriceConverter;
-import com.figureerp.module.logistics.dto.BatchPriceRequest;
 import com.figureerp.module.logistics.dto.LogisticsPriceQuery;
-import com.figureerp.module.logistics.dto.LogisticsPriceSaveRequest;
 import com.figureerp.module.logistics.dto.QuoteQuery;
 import com.figureerp.module.logistics.entity.LogisticsPrice;
+import com.figureerp.module.logistics.entity.LogisticsPriceChange;
 import com.figureerp.module.logistics.mapper.LogisticsPriceMapper;
 import com.figureerp.module.logistics.vo.LogisticsPriceVO;
 import com.figureerp.module.logistics.vo.QuoteItemVO;
@@ -22,7 +21,6 @@ import com.figureerp.module.system.service.CurrentUserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
@@ -43,7 +41,10 @@ import java.util.Map;
  * </pre>
  * 目的地按「省」配置，个别城市可以单独设价；查询时城市级价格优先于省级统一价。
  * <p>
- * 权限：查询所有登录用户可用；维护（增删改）需要管理员或主管。
+ * 权限：查询所有登录用户可用。
+ * <p>
+ * <b>本类不再提供任何写方法。</b>价格改动一律走 {@link LogisticsPriceChangeService} 的变更单，
+ * 审批通过才落库；这里只负责查询、报价，以及给列表标注「这条价格正在变更中」。
  */
 @Slf4j
 @Service
@@ -55,6 +56,7 @@ public class LogisticsPriceService {
 
     private final LogisticsPriceMapper priceMapper;
     private final CurrentUserService currentUserService;
+    private final LogisticsPriceChangeService changeService;
 
     /* ================= 查询 ================= */
 
@@ -91,12 +93,40 @@ public class LogisticsPriceService {
                 .orderByAsc(LogisticsPrice::getDestCity);
 
         Page<LogisticsPrice> page = priceMapper.selectPage(new Page<>(query.getPage(), query.getSize()), wrapper);
-        return PageResult.of(page, LogisticsPriceConverter::toVO);
+        PageResult<LogisticsPriceVO> result = PageResult.of(page, LogisticsPriceConverter::toVO);
+        // 标出「这条价格的改动还在等审批」：否则用户只看到状态变成停用，会以为是别人手工停的
+        annotatePendingChange(result.records());
+        return result;
+    }
+
+    /**
+     * 给列表补上「正在变更中」的标记。
+     * <p>
+     * 提交变更会立刻把旧价置为停用，列表上看起来就像被人手工停掉了。
+     * 这里把在审的变更单号一并返回，前端就能显示「变更待审 LPC…」而不是一个孤零零的「停用」。
+     */
+    private void annotatePendingChange(List<LogisticsPriceVO> records) {
+        if (records == null || records.isEmpty()) {
+            return;
+        }
+        Map<Long, LogisticsPriceChange> pending = changeService.pendingChangeByPrice();
+        if (pending.isEmpty()) {
+            return;
+        }
+        for (LogisticsPriceVO vo : records) {
+            LogisticsPriceChange change = pending.get(vo.getId());
+            if (change != null) {
+                vo.setPendingChangeId(change.getId());
+                vo.setPendingChangeNo(change.getChangeNo());
+            }
+        }
     }
 
     /** 价格详情 */
     public LogisticsPriceVO detail(Long id) {
-        return LogisticsPriceConverter.toVO(getExisting(id));
+        LogisticsPriceVO vo = LogisticsPriceConverter.toVO(getExisting(id));
+        annotatePendingChange(List.of(vo));
+        return vo;
     }
 
     /**
@@ -190,129 +220,6 @@ public class LogisticsPriceService {
                     + "（" + money(fastest.getTotalPrice()) + " 元）");
         }
         return result;
-    }
-
-    /* ================= 维护 ================= */
-
-    @Transactional(rollbackFor = Exception.class)
-    public Long create(LogisticsPriceSaveRequest request) {
-        currentUserService.requireManager("维护物流价格");
-        validate(request);
-
-        LogisticsPrice same = findSameKey(request.getSupplierCode(), request.getOriginProvince(),
-                request.getOriginCity(), request.getDestProvince(), request.getDestCity());
-        if (same != null) {
-            throw new BusinessException(ResultCode.DATA_ALREADY_EXISTS,
-                    "该路线已存在价格：" + LogisticsSupplier.labelOf(request.getSupplierCode())
-                            + " " + LogisticsPriceConverter.destLabel(request.getDestProvince(), request.getDestCity()));
-        }
-
-        LogisticsPrice price = new LogisticsPrice();
-        applyFields(price, request);
-        priceMapper.insert(price);
-
-        log.info("新增物流价格: {} {} → {}，首重 {} 元", request.getSupplierCode(),
-                LogisticsPriceConverter.originLabel(request.getOriginProvince(), request.getOriginCity(), null),
-                LogisticsPriceConverter.destLabel(request.getDestProvince(), request.getDestCity()),
-                request.getFirstPrice());
-        return price.getId();
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    public void update(Long id, LogisticsPriceSaveRequest request) {
-        currentUserService.requireManager("维护物流价格");
-        validate(request);
-
-        LogisticsPrice existing = getExisting(id);
-        LogisticsPrice same = findSameKey(request.getSupplierCode(), request.getOriginProvince(),
-                request.getOriginCity(), request.getDestProvince(), request.getDestCity());
-        if (same != null && !same.getId().equals(id)) {
-            throw new BusinessException(ResultCode.DATA_ALREADY_EXISTS,
-                    "该路线已存在另一条价格，请直接编辑那一条");
-        }
-
-        LogisticsPrice update = new LogisticsPrice();
-        update.setId(id);
-        applyFields(update, request);
-        priceMapper.updateById(update);
-
-        log.info("编辑物流价格: id={} {} {} → {}", id, request.getSupplierCode(),
-                existing.getDestProvince(), LogisticsPriceConverter.destLabel(request.getDestProvince(), request.getDestCity()));
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    public void delete(Long id) {
-        currentUserService.requireManager("删除物流价格");
-        LogisticsPrice existing = getExisting(id);
-        priceMapper.deleteById(id);
-        log.info("删除物流价格: id={} {} {} → {}", id, existing.getSupplierCode(),
-                existing.getOriginCity(), LogisticsPriceConverter.destLabel(existing.getDestProvince(), existing.getDestCity()));
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    public void updateStatus(Long id, Integer status) {
-        currentUserService.requireManager("修改物流价格状态");
-        if (!Integer.valueOf(STATUS_ENABLED).equals(status) && !Integer.valueOf(STATUS_DISABLED).equals(status)) {
-            throw new BusinessException("状态值只能是 0 或 1");
-        }
-        getExisting(id);
-
-        LogisticsPrice update = new LogisticsPrice();
-        update.setId(id);
-        update.setStatus(status);
-        priceMapper.updateById(update);
-    }
-
-    /**
-     * 批量保存某供应商「从固定出发地发往全国」的价格。
-     * <p>
-     * 按「供应商 + 出发地 + 目的地省 + 目的地市」匹配：已存在则更新，不存在则新增。
-     *
-     * @return 新增 + 更新的条数
-     */
-    @Transactional(rollbackFor = Exception.class)
-    public int batchSave(BatchPriceRequest request) {
-        currentUserService.requireManager("批量维护物流价格");
-        if (!LogisticsSupplier.isValid(request.getSupplierCode())) {
-            throw new BusinessException("不支持的物流供应商：" + request.getSupplierCode());
-        }
-
-        int affected = 0;
-        for (BatchPriceRequest.Item item : request.getItems()) {
-            if (!StringUtils.hasText(item.getDestProvince())) {
-                continue;
-            }
-            String destCity = StringUtils.hasText(item.getDestCity()) ? item.getDestCity().trim() : null;
-
-            LogisticsPrice existing = findSameKey(request.getSupplierCode(), request.getOriginProvince(),
-                    request.getOriginCity(), item.getDestProvince(), destCity);
-
-            LogisticsPrice target = existing == null ? new LogisticsPrice() : existing;
-            target.setSupplierCode(request.getSupplierCode());
-            target.setOriginProvince(request.getOriginProvince());
-            target.setOriginCity(request.getOriginCity());
-            target.setOriginDistrict(nullToEmpty(request.getOriginDistrict(), ""));
-            target.setDestProvince(item.getDestProvince());
-            target.setDestCity(destCity);
-            target.setFirstWeight(orDefault(item.getFirstWeight(), BigDecimal.ONE));
-            target.setFirstPrice(item.getFirstPrice());
-            target.setAdditionalWeight(orDefault(item.getAdditionalWeight(), BigDecimal.ONE));
-            target.setAdditionalPrice(item.getAdditionalPrice());
-            target.setEstimatedDays(item.getEstimatedDays());
-            target.setStatus(item.getStatus() == null ? STATUS_ENABLED : item.getStatus());
-            target.setRemark(item.getRemark() == null ? "" : item.getRemark());
-
-            if (existing == null) {
-                priceMapper.insert(target);
-            } else {
-                priceMapper.updateById(target);
-            }
-            affected++;
-        }
-
-        log.info("批量维护物流价格: {} {} → 共 {} 条", request.getSupplierCode(),
-                LogisticsPriceConverter.originLabel(request.getOriginProvince(), request.getOriginCity(), null), affected);
-        return affected;
     }
 
     /* ================= 字典 ================= */
@@ -417,48 +324,6 @@ public class LogisticsPriceService {
         item.setEstimatedDays(price.getEstimatedDays());
         item.setRemark(price.getRemark());
         return item;
-    }
-
-    private void applyFields(LogisticsPrice target, LogisticsPriceSaveRequest request) {
-        target.setSupplierCode(request.getSupplierCode());
-        target.setOriginProvince(request.getOriginProvince());
-        target.setOriginCity(request.getOriginCity());
-        target.setOriginDistrict(nullToEmpty(request.getOriginDistrict(), ""));
-        target.setDestProvince(request.getDestProvince());
-        target.setDestCity(StringUtils.hasText(request.getDestCity()) ? request.getDestCity().trim() : null);
-        target.setFirstWeight(orDefault(request.getFirstWeight(), BigDecimal.ONE));
-        target.setFirstPrice(request.getFirstPrice());
-        target.setAdditionalWeight(orDefault(request.getAdditionalWeight(), BigDecimal.ONE));
-        target.setAdditionalPrice(request.getAdditionalPrice());
-        target.setEstimatedDays(request.getEstimatedDays());
-        target.setStatus(request.getStatus() == null ? STATUS_ENABLED : request.getStatus());
-        target.setRemark(request.getRemark() == null ? "" : request.getRemark());
-    }
-
-    private void validate(LogisticsPriceSaveRequest request) {
-        if (!LogisticsSupplier.isValid(request.getSupplierCode())) {
-            throw new BusinessException("不支持的物流供应商：" + request.getSupplierCode());
-        }
-        if (request.getFirstPrice() == null || request.getAdditionalPrice() == null) {
-            throw new BusinessException("请填写完整的首重价与续重价");
-        }
-    }
-
-    /** 按业务唯一键查已有记录（目的地城市为空时按 IS NULL 或空串匹配） */
-    private LogisticsPrice findSameKey(String supplierCode, String originProvince, String originCity,
-                                       String destProvince, String destCity) {
-        LambdaQueryWrapper<LogisticsPrice> wrapper = Wrappers.<LogisticsPrice>lambdaQuery()
-                .eq(LogisticsPrice::getSupplierCode, supplierCode)
-                .eq(LogisticsPrice::getOriginProvince, originProvince)
-                .eq(LogisticsPrice::getOriginCity, originCity)
-                .eq(LogisticsPrice::getDestProvince, destProvince);
-        if (StringUtils.hasText(destCity)) {
-            wrapper.eq(LogisticsPrice::getDestCity, destCity.trim());
-        } else {
-            wrapper.and(w -> w.isNull(LogisticsPrice::getDestCity).or().eq(LogisticsPrice::getDestCity, ""));
-        }
-        wrapper.last("LIMIT 1");
-        return priceMapper.selectOne(wrapper);
     }
 
     private LogisticsPrice getExisting(Long id) {

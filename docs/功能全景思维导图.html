@@ -1,0 +1,1279 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>手办管理平台 · 功能全景思维导图</title>
+<style>
+  :root {
+    --bg: #f4f6fa;
+    --panel: #ffffff;
+    --panel-soft: #fafbfe;
+    --text: #1c2430;
+    --text-2: #4b5768;
+    --text-3: #8792a4;
+    --line: #d3dae6;
+    --line-strong: #a5b2c7;
+    --border: #e4e9f1;
+    --shadow: 0 1px 2px rgba(20, 32, 54, .05), 0 8px 22px -14px rgba(20, 32, 54, .28);
+    --chip: #f2f5fa;
+
+    --c1: #3d6fe0;
+    --c2: #0e9c6d;
+    --c3: #9a5ce0;
+    --c4: #e0762c;
+    --c5: #1291a8;
+    --c6: #7c879b;
+    --c7: #d94a52;
+    --c8: #6c7691;
+    --c9: #c93f92;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #10141b;
+      --panel: #171d26;
+      --panel-soft: #1c232e;
+      --text: #e9eef7;
+      --text-2: #a8b3c4;
+      --text-3: #77839a;
+      --line: #2c3644;
+      --line-strong: #4c5a70;
+      --border: #262f3d;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 26px -16px rgba(0, 0, 0, .8);
+      --chip: #202836;
+
+      --c1: #6d9bff;
+      --c2: #35c496;
+      --c3: #b98cff;
+      --c4: #f79a52;
+      --c5: #3fb9d0;
+      --c6: #9aa5b8;
+      --c7: #f47077;
+      --c8: #94a0b8;
+      --c9: #ef6cb4;
+    }
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .page {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 40px 28px 72px;
+  }
+
+  /* ---------------- 页头 ---------------- */
+  .head { margin-bottom: 26px; }
+
+  .head h1 {
+    margin: 0 0 10px;
+    font-size: 27px;
+    font-weight: 700;
+    letter-spacing: -.4px;
+  }
+
+  .head p {
+    margin: 0;
+    color: var(--text-2);
+    font-size: 13.5px;
+    line-height: 1.75;
+    max-width: 760px;
+  }
+
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 16px;
+  }
+
+  .meta span {
+    font-size: 12px;
+    color: var(--text-2);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 5px 12px;
+  }
+
+  .meta b { color: var(--text); font-weight: 600; }
+
+  /* ---------------- 区块标题 ---------------- */
+  .sec-title {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin: 44px 0 18px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .sec-title h2 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 650;
+  }
+
+  .sec-title small {
+    color: var(--text-3);
+    font-size: 12px;
+  }
+
+  /* ---------------- 思维导图主体 ---------------- */
+  .map {
+    position: relative;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 34px 30px 34px 26px;
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+
+  .map-inner {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: 0;
+  }
+
+  /* 连线层 */
+  .wires {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    overflow: visible;
+  }
+
+  .wires path {
+    fill: none;
+    stroke: var(--line-strong);
+    stroke-width: 1.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* 根节点 */
+  .root {
+    position: relative;
+    z-index: 2;
+    flex: 0 0 196px;
+    align-self: center;
+    margin-right: 56px;
+    padding: 22px 18px;
+    border-radius: 14px;
+    background: linear-gradient(150deg, #2b4f8f 0%, #1b2f57 100%);
+    color: #fff;
+    box-shadow: 0 10px 26px -14px rgba(24, 46, 92, .8);
+    text-align: left;
+  }
+
+  .root .r-title {
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: .3px;
+    line-height: 1.45;
+  }
+
+  .root .r-sub {
+    margin-top: 8px;
+    font-size: 11.5px;
+    line-height: 1.7;
+    opacity: .72;
+  }
+
+  .root .r-tag {
+    display: inline-block;
+    margin-top: 12px;
+    font-size: 10.5px;
+    letter-spacing: .5px;
+    padding: 3px 8px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, .14);
+    border: 1px solid rgba(255, 255, 255, .18);
+  }
+
+  /* 分支列表 */
+  .branches {
+    position: relative;
+    z-index: 2;
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+  }
+
+  .branch {
+    display: flex;
+    align-items: flex-start;
+    gap: 30px;
+  }
+
+  /* 一级节点 */
+  .lv1 {
+    position: relative;
+    flex: 0 0 168px;
+    align-self: flex-start;
+    padding: 12px 14px 12px 16px;
+    border-radius: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--c);
+    box-shadow: var(--shadow);
+    cursor: pointer;
+    user-select: none;
+    transition: transform .16s ease, box-shadow .16s ease;
+  }
+
+  .lv1:hover {
+    transform: translateX(2px);
+    box-shadow: 0 2px 4px rgba(20, 32, 54, .06), 0 12px 26px -16px rgba(20, 32, 54, .4);
+  }
+
+  .lv1 .n {
+    display: block;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    color: var(--c);
+    opacity: .8;
+    margin-bottom: 3px;
+  }
+
+  .lv1 .t {
+    display: block;
+    font-size: 14px;
+    font-weight: 650;
+    letter-spacing: -.2px;
+    line-height: 1.35;
+  }
+
+  .lv1 .s {
+    display: block;
+    margin-top: 4px;
+    font-size: 11px;
+    color: var(--text-3);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  .lv1 .caret {
+    position: absolute;
+    right: 10px;
+    top: 10px;
+    font-size: 10px;
+    color: var(--text-3);
+    transition: transform .18s ease;
+    transform-origin: center;
+  }
+
+  .branch.collapsed .lv1 .caret { transform: rotate(-90deg); }
+
+  /* 二级列表 */
+  .children {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding-top: 1px;
+  }
+
+  .branch.collapsed .children { display: none; }
+
+  .leaf {
+    position: relative;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 8px 13px;
+    border-radius: 8px;
+    background: var(--panel-soft);
+    border: 1px solid var(--border);
+    line-height: 1.5;
+    transition: background .16s ease, border-color .16s ease;
+  }
+
+  .leaf:hover {
+    background: var(--panel);
+    border-color: var(--line-strong);
+  }
+
+  .leaf .lt {
+    flex: 0 0 auto;
+    font-size: 12.8px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .leaf .ld {
+    font-size: 12px;
+    color: var(--text-2);
+    line-height: 1.55;
+  }
+
+  .leaf .ld::before {
+    content: "";
+    display: inline-block;
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: var(--line-strong);
+    margin-right: 7px;
+    vertical-align: 2.5px;
+  }
+
+  /* 标记 */
+  .badge {
+    display: inline-block;
+    flex: 0 0 auto;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: .2px;
+    padding: 1.5px 6px;
+    border-radius: 4px;
+    vertical-align: 1.5px;
+    margin-left: 4px;
+  }
+
+  .badge.warn {
+    color: #a35a00;
+    background: #fff3e0;
+    border: 1px solid #ffdca8;
+  }
+
+  .badge.plan {
+    color: #5b6577;
+    background: #eef1f6;
+    border: 1px solid #dde3ec;
+  }
+
+  .badge.core {
+    color: #0a6b4c;
+    background: #e5f7ef;
+    border: 1px solid #b7e6d3;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .badge.warn { color: #f0b46a; background: #2e2413; border-color: #4a3a1c; }
+    .badge.plan { color: #9aa5b8; background: #1f2733; border-color: #2c3644; }
+    .badge.core { color: #4fd1a0; background: #12281f; border-color: #1d4536; }
+  }
+
+  /* ---------------- 联动关系 ---------------- */
+  .links {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  @media (max-width: 900px) {
+    .links { grid-template-columns: 1fr; }
+  }
+
+  .link-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 18px 17px;
+    box-shadow: var(--shadow);
+  }
+
+  .link-card h3 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 12px;
+    font-size: 13px;
+    font-weight: 650;
+  }
+
+  .link-card h3 .idx {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 19px;
+    height: 19px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #fff;
+    background: var(--c, #3d6fe0);
+    flex: 0 0 auto;
+  }
+
+  .flow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 11px;
+  }
+
+  .flow .step {
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 4px 9px;
+    border-radius: 6px;
+    background: var(--chip);
+    border: 1px solid var(--border);
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+
+  .flow .step.hi {
+    color: var(--c, #3d6fe0);
+    border-color: color-mix(in srgb, var(--c, #3d6fe0) 35%, transparent);
+    background: color-mix(in srgb, var(--c, #3d6fe0) 9%, transparent);
+  }
+
+  .flow .arr {
+    color: var(--text-3);
+    font-size: 12px;
+    line-height: 1;
+  }
+
+  .link-card p {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.75;
+    color: var(--text-2);
+  }
+
+  .link-card p b {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .link-card p code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: .92em;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--chip);
+    border: 1px solid var(--border);
+    color: var(--text);
+    white-space: nowrap;
+  }
+
+  /* ---------------- 角色表 ---------------- */
+  .table-wrap {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: var(--shadow);
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+
+  th, td {
+    padding: 12px 16px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+    line-height: 1.65;
+  }
+
+  th {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-3);
+    background: var(--panel-soft);
+    letter-spacing: .3px;
+  }
+
+  tr:last-child td { border-bottom: none; }
+
+  td b { font-weight: 600; }
+  td .muted { color: var(--text-2); }
+
+  /* 层级列不换行：（3）掉到第二行会很难看 */
+  th:first-child, td:first-child { white-space: nowrap; }
+
+  .dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    margin-right: 6px;
+    vertical-align: 1px;
+  }
+
+  /* ---------------- 页脚 ---------------- */
+  .foot {
+    margin-top: 40px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+    font-size: 11.5px;
+    color: var(--text-3);
+    line-height: 1.9;
+  }
+
+  /* ---------------- 响应式 ---------------- */
+  @media (max-width: 1080px) {
+    .map-inner { flex-direction: column; }
+    .root { flex: none; width: 100%; margin: 0 0 26px; }
+    .branch { flex-direction: column; gap: 10px; }
+    .lv1 { flex: none; width: 100%; }
+    .wires { display: none; }
+    .children { padding-left: 16px; border-left: 2px solid var(--line); }
+  }
+
+  @media print {
+    body { background: #fff; }
+    .map, .link-card, .table-wrap { box-shadow: none; }
+    .page { padding: 0; max-width: none; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header class="head">
+    <h1>手办管理平台 · 功能全景</h1>
+    <p>
+      按左侧菜单的真实结构梳理：9 个功能板块、23 个页面，以及模块之间的数据流转。
+      点击任意一级板块可以折叠它的子项。
+    </p>
+    <div class="meta">
+      <span>整理日期 <b>2026-11-18</b></span>
+      <span>功能板块 <b>9</b></span>
+      <span>页面 <b>23</b></span>
+      <span>后端接口 <b>149</b></span>
+      <span>角色层级 <b>3 级</b></span>
+    </div>
+  </header>
+
+  <!-- ==================== 思维导图 ==================== -->
+  <div class="map" id="map">
+    <div class="map-inner">
+      <svg class="wires" id="wires"></svg>
+
+      <div class="root" id="root">
+        <div class="r-title">手办管理平台<br />Figure ERP</div>
+        <div class="r-sub">从选品、采购、入库、调拨到出库与物流报价的一体化后台</div>
+        <div class="r-tag">Vue 3 + Spring Boot</div>
+      </div>
+
+      <div class="branches" id="branches">
+
+        <!-- 01 工作台 -->
+        <div class="branch" style="--c: var(--c1)">
+          <div class="lv1">
+            <span class="n">01</span>
+            <span class="t">工作台 / 数据概览</span>
+            <span class="s">/home · /dashboard</span>
+            <span class="caret">▾</span>
+          </div>
+          <div class="children">
+            <div class="leaf">
+              <span class="lt">工作台</span>
+              <span class="ld">默认首页：问候、今日完成率、4 张个人统计卡</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">今日工作计划</span>
+              <span class="ld">待办增删改、优先级（高/普通/低）、逾期提醒</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">消息面板</span>
+              <span class="ld">审批 / 订单 / 库存三类消息，未读数实时统计</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">常用入口</span>
+              <span class="ld">6 个高频页面快捷跳转</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">数据概览</span>
+              <span class="ld">出入库趋势、分类占比、入库明细</span>
+              <span class="badge warn">样例数据</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 02 库存管理 -->
+        <div class="branch" style="--c: var(--c2)">
+          <div class="lv1">
+            <span class="n">02</span>
+            <span class="t">库存管理</span>
+            <span class="s">/stock/*</span>
+            <span class="caret">▾</span>
+          </div>
+          <div class="children">
+            <div class="leaf">
+              <span class="lt">手办列表</span>
+              <span class="ld">按款汇总在库件数 / 金额 / 占用库位，展开看各库位明细</span>
+              <span class="badge core">核心</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">出入库记录</span>
+              <span class="ld">一条单表两个方向；入库 4 类、出库 4 类；出库一步生效</span>
+              <span class="badge core">核心</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">转储</span>
+              <span class="ld">源库位减、目标库位增；跨仓调拨或转为退货库</span>
+              <span class="badge core">核心</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">库位管理</span>
+              <span class="ld">仓库档案：正常仓 / 退货仓，状态为使用中、盘库中、停用中</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">货架管理</span>
+              <span class="ld">仓库下挂货架，入库时精确到货架</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 03 商品维护 -->
+        <div class="branch" style="--c: var(--c3)">
+          <div class="lv1">
+            <span class="n">03</span>
+            <span class="t">商品维护</span>
+            <span class="s">/product/list</span>
+            <span class="caret">▾</span>
+          </div>
+          <div class="children">
+            <div class="leaf">
+              <span class="lt">手办商品档案</span>
+              <span class="ld">名称、货号、系列、角色、材质、厂商关联、作品来自</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">规格与重量</span>
+              <span class="ld">长宽高、带盒重量（g）—— 物流报价的输入来源</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">图片与状态</span>
+              <span class="ld">3~4 张商品图；在售 / 停用；删除即下架</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">权限</span>
+              <span class="ld">主管级及以上可增删改，执行级只读</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 04 目录维护 -->
+        <div class="branch" style="--c: var(--c4)">
+          <div class="lv1">
+            <span class="n">04</span>
+            <span class="t">目录维护</span>
+            <span class="s">/acg/*</span>
+            <span class="caret">▾</span>
+          </div>
+          <div class="children">
+            <div class="leaf">
+              <span class="lt">作品目录及维护</span>
+              <span class="ld">ACG 作品主数据：类型、IP 方、制作社、年份、标签；商品编辑里的「作品来自」就选这里</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">热度与选品分析</span>
+              <span class="ld">90 天热度快照、环比涨跌、潜力分 S/A/B/C、热度×销量四象限</span>
+              <span class="badge plan">页面入口暂未开放</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">厂商目录</span>
+              <span class="ld">商品的品牌来源，改名后商品侧自动同步</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">供应商目录</span>
+              <span class="ld">进货渠道档案：企业合作 / 个人商户 / 电商平台 / 线下门店；敏感字段按权限脱敏，入库单直接选</span>
+              <span class="badge core">含脱敏</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">大客户目录</span>
+              <span class="ld">B 端客户档案</span>
+              <span class="badge plan">占位</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 05 物流管理 -->
+        <div class="branch" style="--c: var(--c5)">
+          <div class="lv1">
+            <span class="n">05</span>
+            <span class="t">物流管理</span>
+            <span class="s">/logistics/*</span>
+            <span class="caret">▾</span>
+          </div>
+          <div class="children">
+            <div class="leaf">
+              <span class="lt">物流单列表</span>
+              <span class="ld">一次发货一张单：供应商 / 运单号 / 收发地址 / 手办明细；状态 已创建 → 运输中 → 已到达（可取消，单向不可回退）；重量按商品带盒重量自动合计，查件对全员开放、录单发货限物流岗</span>
+              <span class="badge core">核心</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">物流价格维护</span>
+              <span class="ld">供应商 × 出发地 × 目的地；首重首价、续重续价、时效。改动走审批：提交变更单 → 审批通过才生效</span>
+              <span class="badge core">含审批</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">价格变更单</span>
+              <span class="ld">专员提交 → 主管审批；主管提交 → 管理级审批；管理级提交 → 另一名管理级复核，不可自审</span>
+              <span class="badge core">核心</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">批量保存全国价</span>
+              <span class="ld">一次提交 34 条省市价，同样要走审批，通过后统一生效</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">物流价格查询</span>
+              <span class="ld">输入路线 + 重量，多家快递同台比价，标最低价 / 最快；对全部登录用户开放</span>
+              <span class="badge core">核心</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 06 订单管理 -->
+        <div class="branch" style="--c: var(--c6)">
+          <div class="lv1">
+            <span class="n">06</span>
+            <span class="t">订单管理</span>
+            <span class="s">/order/list</span>
+            <span class="caret">▾</span>
+          </div>
+          <div class="children">
+            <div class="leaf">
+              <span class="lt">所有订单</span>
+              <span class="ld">预留板块，待接订单主流程与发货</span>
+              <span class="badge plan">占位</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 07 员工权限管理 -->
+        <div class="branch" style="--c: var(--c7)">
+          <div class="lv1">
+            <span class="n">07</span>
+            <span class="t">员工权限管理</span>
+            <span class="s">/staff/*</span>
+            <span class="caret">▾</span>
+          </div>
+          <div class="children">
+            <div class="leaf">
+              <span class="lt">员工列表 / 维护</span>
+              <span class="ld">账号增删改、角色调整、启停用、重置密码</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">隐私信息 / 变更单</span>
+              <span class="ld">身份证号 / 籍贯 / 户籍地址 / 性别 / 出生日期；管理员看明文、人事岗掩码；专员提交 → 主管审批</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">员工考勤记录</span>
+              <span class="ld">上下班打卡；销售岗只录上班时间，免打下班卡</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">员工请假申请</span>
+              <span class="ld">专员 → 本部门主管 → 总经理 → 管理员逐级审批；管理员可审全部</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">员工加班申请</span>
+              <span class="ld">只能本人提交（主管不代提、不代改）；审批链与请假一致；按小时计、允许跨天</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">三级角色体系</span>
+              <span class="ld">管理级 3 / 主管级 2 / 执行级 1，权限只按层级判断</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 08 系统设置 -->
+        <div class="branch" style="--c: var(--c8)">
+          <div class="lv1">
+            <span class="n">08</span>
+            <span class="t">系统设置</span>
+            <span class="s">/system/logs</span>
+            <span class="caret">▾</span>
+          </div>
+          <div class="children">
+            <div class="leaf">
+              <span class="lt">操作日志</span>
+              <span class="ld">记录谁在什么时间改了哪条业务数据</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 09 个人消息 -->
+        <div class="branch" style="--c: var(--c9)">
+          <div class="lv1">
+            <span class="n">09</span>
+            <span class="t">个人消息</span>
+            <span class="s">/message/list</span>
+            <span class="caret">▾</span>
+          </div>
+          <div class="children">
+            <div class="leaf">
+              <span class="lt">消息中心</span>
+              <span class="ld">从右上角头像进入，不占左侧菜单；支持已读 / 未读</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">业务事件投递</span>
+              <span class="ld">审批、订单、库存三类事件推送到个人消息</span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 联动关系 ==================== -->
+  <div class="sec-title">
+    <h2>模块联动</h2>
+    <small>数据是怎么在模块之间流动的</small>
+  </div>
+
+  <div class="links">
+
+    <div class="link-card" style="--c: var(--c2)">
+      <h3><span class="idx">1</span> 库存主干闭环</h3>
+      <div class="flow">
+        <span class="step">库位管理</span>
+        <span class="arr">→</span>
+        <span class="step hi">入库单</span>
+        <span class="arr">→</span>
+        <span class="step">库存行</span>
+        <span class="arr">→</span>
+        <span class="step hi">出库 / 转储</span>
+        <span class="arr">→</span>
+        <span class="step">台账</span>
+      </div>
+      <p>
+        仓库和货架先建好，入库时选商品 + 库位 + 数量 + 单价生成库存行；
+        手办列表只是对库存行的<b>按款汇总</b>，不单独存数。出库和转储都直接改库存行，
+        再写一条台账，因此三者永远对得上。
+      </p>
+    </div>
+
+    <div class="link-card" style="--c: var(--c2)">
+      <h3><span class="idx">2</span> 成本随货走</h3>
+      <div class="flow">
+        <span class="step">入库单价</span>
+        <span class="arr">→</span>
+        <span class="step hi">加权均价</span>
+        <span class="arr">→</span>
+        <span class="step">出库结转</span>
+        <span class="arr">→</span>
+        <span class="step">库存金额</span>
+      </div>
+      <p>
+        同一款货在不同库位可能有不同进价，列表展示的是加权均价。
+        出库时整行出完带走全额，出部分按 <b>成本 × 出库数 ÷ 在库数</b> 结转两位小数；
+        作废按原单金额加回，不用当时的均价重算，避免金额被"抹平"。
+      </p>
+    </div>
+
+    <div class="link-card" style="--c: var(--c2)">
+      <h3><span class="idx">3</span> 转储与台账的双向绑定</h3>
+      <div class="flow">
+        <span class="step">转储单</span>
+        <span class="arr">→</span>
+        <span class="step hi">-OUT 台账</span>
+        <span class="arr">+</span>
+        <span class="step hi">-IN 台账</span>
+        <span class="arr">→</span>
+        <span class="step">回跳原单</span>
+      </div>
+      <p>
+        一张转储单自动生成两条出入库台账，台账侧<strong>只读</strong>并打「转储」标记，
+        点标记能跳回原转储单。作废只能从转储页发起，两条台账一起作废、两边库存一起回滚，
+        杜绝"只作废一半"的脏数据。
+      </p>
+    </div>
+
+    <div class="link-card" style="--c: var(--c3)">
+      <h3><span class="idx">4</span> 厂商 → 商品 → 品牌一致性</h3>
+      <div class="flow">
+        <span class="step">厂商目录</span>
+        <span class="arr">→</span>
+        <span class="step hi">manufacturerId</span>
+        <span class="arr">→</span>
+        <span class="step">商品品牌</span>
+      </div>
+      <p>
+        商品只存厂商 ID，品牌名<b>实时取厂商当前名称</b>。
+        厂商目录改一次名，所有关联商品的品牌列同步变化，不会出现"同一家厂商三种写法"。
+      </p>
+    </div>
+
+    <div class="link-card" style="--c: var(--c5)">
+      <h3><span class="idx">5</span> 商品重量 → 物流比价</h3>
+      <div class="flow">
+        <span class="step">带盒重量 g</span>
+        <span class="arr">→</span>
+        <span class="step hi">报价查询</span>
+        <span class="arr">→</span>
+        <span class="step">价格表匹配</span>
+        <span class="arr">→</span>
+        <span class="step">最低价</span>
+      </div>
+      <p>
+        商品档案里的带盒重量就是报价的重量来源。查询时填路线和重量，
+        系统按首重 / 续重规则逐家算总价，从低到高排序并标出最低价与最快时效。
+        <span class="badge plan">目前需手工填重量</span>
+      </p>
+    </div>
+
+    <div class="link-card" style="--c: var(--c5)">
+      <h3><span class="idx">6</span> 价格变更 → 报价下线 → 审批生效</h3>
+      <div class="flow">
+        <span class="step">提交变更单</span>
+        <span class="arr">→</span>
+        <span class="step hi">旧价立即停用</span>
+        <span class="arr">→</span>
+        <span class="step">审批通过</span>
+        <span class="arr">→</span>
+        <span class="step">新价可用</span>
+      </div>
+      <p>
+        价格没有「直接改」的入口：改价、删价、启停、批量设置都先落成一张变更单。
+        提交那一刻旧价就置为停用，比价当场报不出这一档 —— 宁可短暂报不出价，
+        也不拿一个「正在改」的旧价去发货。审批通过写入新价，驳回或撤销则原样还原。
+        <span class="badge core">含审批</span>
+      </p>
+    </div>
+
+    <div class="link-card" style="--c: var(--c7)">
+      <h3><span class="idx">7</span> 角色 → 可见范围</h3>
+      <div class="flow">
+        <span class="step">角色 level</span>
+        <span class="arr">→</span>
+        <span class="step hi">数据范围</span>
+        <span class="arr">→</span>
+        <span class="step">按钮开关</span>
+      </div>
+      <p>
+        后端只认层级不认具体角色名：<b>3 级</b>能维护账号、<b>2 级</b>能维护业务数据、<b>1 级</b>只读。
+        请假 / 加班是例外 —— 审批按<b>申请人层级</b>走，数据范围按「本部门」圈定（见联动 14）。
+        后端算好 <code>can*</code> 开关再返回，前端只负责显隐按钮，不会出现"按钮能点但接口 403"。
+      </p>
+    </div>
+
+    <div class="link-card" style="--c: var(--c1)">
+      <h3><span class="idx">8</span> 业务事件 → 消息 → 工作台</h3>
+      <div class="flow">
+        <span class="step">审批 / 订单 / 库存</span>
+        <span class="arr">→</span>
+        <span class="step hi">个人消息</span>
+        <span class="arr">→</span>
+        <span class="step">未读数</span>
+        <span class="arr">→</span>
+        <span class="step">工作台</span>
+      </div>
+      <p>
+        业务动作产生消息，消息的未读数直接进工作台的统计卡和消息面板；
+        个人待办则独立成"今日工作计划"，两者合起来构成每个人的进入系统第一屏。
+      </p>
+    </div>
+
+    <div class="link-card" style="--c: var(--c4)">
+      <h3><span class="idx">9</span> 作品热度 → 选品决策</h3>
+      <div class="flow">
+        <span class="step">录热度</span>
+        <span class="arr">→</span>
+        <span class="step hi">快照趋势</span>
+        <span class="arr">→</span>
+        <span class="step">潜力分</span>
+        <span class="arr">→</span>
+        <span class="step">四象限</span>
+      </div>
+      <p>
+        作品每次录热度都会留一条快照，据此算环比涨跌和 S/A/B/C 潜力分，
+        再用「热度 × 销量」四象限分出主推位与加推位。
+        <b>当前与商品、采购尚未打通</b>，暂时是独立的决策参考。
+        <span class="badge plan">页面入口暂未开放</span>
+      </p>
+    </div>
+
+    <div class="link-card" style="--c: var(--c4)">
+      <h3><span class="idx">10</span> 供应商目录 → 入库单 → 成本</h3>
+      <div class="flow">
+        <span class="step">录渠道</span>
+        <span class="arr">→</span>
+        <span class="step hi">入库单选供应商</span>
+        <span class="arr">→</span>
+        <span class="step">名称快照落单</span>
+        <span class="arr">→</span>
+        <span class="step">库存成本</span>
+      </div>
+      <p>
+        入库单不再手填供应商文本，直接从目录里挑；单据里存的是<b>名称快照</b>，
+        目录改名或删除都不影响历史单。四类渠道（企业合作 / 个人商户 / 电商平台 / 线下门店）
+        决定表单要填什么：平台类要平台 + 店铺名，门店类必须写清在哪买的。
+        <br />
+        同一张目录，不同的人看到的内容不一样：主管与<b>该记录责任人本人</b>看明文，
+        其余人看到的是打码后的名称、电话与地址，且打码记录改不了。
+      </p>
+    </div>
+
+    <div class="link-card" style="--c: var(--c3)">
+      <h3><span class="idx">11</span> 作品目录 → 商品 → 作品归属</h3>
+      <div class="flow">
+        <span class="step">作品目录</span>
+        <span class="arr">→</span>
+        <span class="step hi">workId</span>
+        <span class="arr">→</span>
+        <span class="step">商品显示作品名</span>
+      </div>
+      <p>
+        商品编辑里的「作品来自」是一份可搜索下拉，选项实时取作品目录。
+        商品只存作品 ID，作品名<b>不落快照</b> —— 作品改名后商品列表自动跟着变；
+        作品被删则只留 ID、不显示名字，方便回头追查这件手办原本挂在哪部作品上。
+      </p>
+    </div>
+
+    <div class="link-card" style="--c: var(--c5)">
+      <h3><span class="idx">12</span> 商品 → 物流单 → 运输状态</h3>
+      <div class="flow">
+        <span class="step">商品档案</span>
+        <span class="arr">→</span>
+        <span class="step hi">物流单明细</span>
+        <span class="arr">→</span>
+        <span class="step">已创建</span>
+        <span class="arr">→</span>
+        <span class="step hi">运输中</span>
+        <span class="arr">→</span>
+        <span class="step">已到达</span>
+      </div>
+      <p>
+        物流单只记录<b>运输事实</b>、不动库存：出库管「库存减了没有」，物流单管「包裹到哪了」，
+        一张出库单可以拆成多个包裹。明细里存商品名称与带盒重量的<b>快照</b>，
+        件数与总重量由后端按明细重算；商品后来改名或删除，历史物流单不受影响。
+        状态单向流转、不可回退，要纠正就取消重开一张。
+      </p>
+    </div>
+
+    <div class="link-card" style="--c: var(--c7)">
+      <h3><span class="idx">13</span> 员工档案 → 隐私信息 → 变更单审批</h3>
+      <div class="flow">
+        <span class="step">人事专员提交</span>
+        <span class="arr">→</span>
+        <span class="step hi">待审批（档案不变）</span>
+        <span class="arr">→</span>
+        <span class="step">主管通过</span>
+        <span class="arr">→</span>
+        <span class="step hi">写入档案</span>
+      </div>
+      <p>
+        隐私栏五字段：<b>身份证号 / 籍贯 / 户籍地址 / 性别 / 出生日期</b>。
+        只有管理员看完整身份证号，人事主管与专员只能看掩码（<code>110105********002X</code>），
+        其余字段对能看的人明文；其他角色整块不下发。
+        专员不能直改员工，必须提交变更单 —— <b>提交时档案不动</b>，主管通过才把修改后的字段整份写回，
+        驳回 / 撤销都不留痕迹。看不到原号的人填「新身份证号」才覆盖，留空保持原号，
+        因此页面上的掩码串绝不会进数据库。
+      </p>
+    </div>
+
+    <div class="link-card" style="--c: var(--c7)">
+      <h3><span class="idx">14</span> 请假 / 加班审批链</h3>
+      <div class="flow">
+        <span class="step">专员提交</span>
+        <span class="arr">→</span>
+        <span class="step hi">本部门主管</span>
+        <span class="arr">→</span>
+        <span class="step">主管提交 → 总经理</span>
+        <span class="arr">→</span>
+        <span class="step hi">总经理提交 → 管理员</span>
+      </div>
+      <p>
+        审批人按<b>申请人角色</b>推导：专员由本部门主管审批（通过即完成）、主管由总经理审批、
+        总经理由管理员审批。<b>管理员是超级审批人</b>，可以审批任意部门、任意层级的单；
+        <b>任何角色都不能审自己提交的单</b>。
+        数据范围同步调整：主管只看「自己 + 本部门下属」，管理级与人事看全部，其他角色只看自己。
+        「本部门」由角色映射推导（销售专员 → 销售主管），系统暂无部门字段。
+        <b>加班单只能本人提交</b>：主管、人事、管理级都不能代提，也不代改代删，对下属的单只有审批权；
+        请假单仍保留管理级代提。
+      </p>
+    </div>
+
+  </div>
+
+  <!-- ==================== 角色与数据范围 ==================== -->
+  <div class="sec-title">
+    <h2>角色与数据范围</h2>
+    <small>谁能看到什么、能改什么</small>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 176px">层级</th>
+          <th style="width: 216px">包含角色</th>
+          <th>能做什么</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="dot" style="background: var(--c7)"></span><b>管理级（3）</b></td>
+          <td class="muted">管理员、总经理</td>
+          <td>全部业务；维护员工账号、角色、密码、启停用；<b>唯一能看身份证明文的层级</b>；<b>可审批任意部门的请假 / 加班（超级审批人）</b></td>
+        </tr>
+        <tr>
+          <td><span class="dot" style="background: var(--c1)"></span><b>主管级（2）</b></td>
+          <td class="muted">财务 / 销售 / 物流 / 人事主管</td>
+          <td>维护业务数据：商品、仓库、货架、出入库、转储、<b>物流单</b>、作品、厂商与供应商；<b>供应商目录看明文</b>；物流价格按角色编码判断（<b>只有物流主管能进，其他部门主管看不到</b>）；<b>可审批本部门下属的请假 / 加班</b></td>
+        </tr>
+        <tr>
+          <td><span class="dot" style="background: var(--c2)"></span><b>执行级（1）</b></td>
+          <td class="muted">各部门专员</td>
+          <td>只读业务数据；可提交自己的请假、加班、打卡与待办；<b>请假 / 加班只看自己提交的单</b>（人事岗可看全部）；<b>可录供应商渠道（责任人只能写自己）</b>，别人的渠道只看得到打码值；<b>物流专员可提交价格变更单</b>，但不能审批；<b>物流专员可录物流单并发货</b></td>
+        </tr>
+        <tr>
+          <td><span class="dot" style="background: var(--c4)"></span><b>人事岗</b><span class="badge plan">特例</span></td>
+          <td class="muted">人事主管 / 人事专员</td>
+          <td>可看员工隐私栏，但身份证号<b>只显示掩码</b>；<b>人事主管可直接改员工档案并审批变更单</b>，人事专员只能提交变更单、不能直改；请假审批已收紧到管理级</td>
+        </tr>
+        <tr>
+          <td><span class="dot" style="background: var(--c5)"></span><b>物流价格审批</b><span class="badge plan">特例</span></td>
+          <td class="muted">物流专员 → 物流主管 → 管理级</td>
+          <td>价格改动<b>不能被直接写入</b>，必须走变更单：专员提 → 主管审，主管提 → 管理级审，管理级提 → <b>另一名</b>管理级复核；<b>一律不可自审</b>；提交后旧价立即停用，通过才生效</td>
+        </tr>
+        <tr>
+          <td><span class="dot" style="background: var(--c4)"></span><b>供应商责任人</b><span class="badge plan">特例</span></td>
+          <td class="muted">该渠道档案的经手人</td>
+          <td>自己经手买的渠道 <b>看明文并可编辑 / 删除</b>；其余渠道即使同层级也只拿到打码值</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="foot">
+    说明：数据概览页当前使用前端静态样例数据；订单管理、大客户目录为占位页，尚未接入后端。
+    转储与出入库共用同一张单据表，通过方向字段区分，因此台账是一条完整时间线。<br />
+    本页为单文件 HTML，可直接用浏览器「打印 → 另存为 PDF」留存；点击一级板块可折叠子项，便于逐块讲解。
+  </div>
+
+</div>
+
+<script>
+(function () {
+  var map = document.getElementById('map');
+  var root = document.getElementById('root');
+  var wires = document.getElementById('wires');
+  var branchesWrap = document.getElementById('branches');
+  var NS = 'http://www.w3.org/2000/svg';
+
+  function el(tag, attrs) {
+    var n = document.createElementNS(NS, tag);
+    for (var k in attrs) n.setAttribute(k, attrs[k]);
+    return n;
+  }
+
+  function line(x1, y1, x2, y2, color, width, opacity) {
+    wires.appendChild(el('path', {
+      d: 'M' + x1 + ' ' + y1 + ' L' + x2 + ' ' + y2,
+      stroke: color,
+      'stroke-width': width || 1.4,
+      'stroke-opacity': opacity == null ? 1 : opacity
+    }));
+  }
+
+  function draw() {
+    if (window.innerWidth <= 1080) { wires.innerHTML = ''; return; }
+
+    var host = map.getBoundingClientRect();
+    wires.setAttribute('viewBox', '0 0 ' + host.width + ' ' + host.height);
+    wires.innerHTML = '';
+
+    var css = getComputedStyle(document.documentElement);
+    var neutral = (css.getPropertyValue('--line-strong') || '#b9c4d6').trim();
+    var strong = neutral;
+
+    var rr = root.getBoundingClientRect();
+    var rootR = rr.right - host.left;
+    var rootY = rr.top - host.top + rr.height / 2;
+
+    var branches = branchesWrap.querySelectorAll('.branch');
+    var nodes = [];
+
+    branches.forEach(function (branch) {
+      var lv1 = branch.querySelector('.lv1');
+      var r = lv1.getBoundingClientRect();
+      nodes.push({
+        branch: branch,
+        lv1: lv1,
+        left: r.left - host.left,
+        right: r.right - host.left,
+        cy: r.top - host.top + r.height / 2,
+        color: getComputedStyle(lv1).borderLeftColor || strong
+      });
+    });
+
+    if (!nodes.length) return;
+
+    var axis = rootR + 28;
+    var topY = Math.min(rootY, nodes[0].cy);
+    var bottomY = Math.max(rootY, nodes[nodes.length - 1].cy);
+
+    // 根节点 → 主干
+    line(rootR, rootY, axis, rootY, strong, 1.8);
+    // 主干竖轴
+    line(axis, topY, axis, bottomY, strong, 1.8);
+
+    nodes.forEach(function (n) {
+      // 主干 → 一级节点
+      line(axis, n.cy, n.left - 6, n.cy, n.color, 1.8, 0.9);
+
+      if (n.branch.classList.contains('collapsed')) return;
+
+      var leaves = n.branch.querySelectorAll('.leaf');
+      if (!leaves.length) return;
+
+      var leafAxis = n.right + 22;
+      var ys = [];
+      var rects = [];
+
+      leaves.forEach(function (leaf) {
+        var lr = leaf.getBoundingClientRect();
+        rects.push({ left: lr.left - host.left, cy: lr.top - host.top + lr.height / 2 });
+        ys.push(lr.top - host.top + lr.height / 2);
+      });
+
+      var a = Math.min(n.cy, ys[0]);
+      var b = Math.max(n.cy, ys[ys.length - 1]);
+
+      // 一级节点 → 竖轴
+      line(n.right, n.cy, leafAxis, n.cy, neutral, 1.5);
+      // 竖轴
+      if (ys.length > 1 || a !== b) line(leafAxis, a, leafAxis, b, neutral, 1.5);
+
+      rects.forEach(function (rc) {
+        line(leafAxis, rc.cy, rc.left - 6, rc.cy, neutral, 1.5);
+      });
+    });
+  }
+
+  branchesWrap.addEventListener('click', function (e) {
+    var lv1 = e.target.closest('.lv1');
+    if (!lv1) return;
+    lv1.parentElement.classList.toggle('collapsed');
+    requestAnimationFrame(draw);
+  });
+
+  window.addEventListener('resize', function () { requestAnimationFrame(draw); });
+  window.addEventListener('load', draw);
+  requestAnimationFrame(draw);
+  setTimeout(draw, 120);
+})();
+</script>
+</body>
+</html>

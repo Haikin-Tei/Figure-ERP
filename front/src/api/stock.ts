@@ -43,6 +43,34 @@ export interface StockLocation {
   lastInboundTime?: string | null
 }
 
+/**
+ * 某一库位上的库存行（手办 + 仓库/货架 + 在库件数 + 成本）。
+ *
+ * 与 StockLocation 的分工：StockLocation 是「已知手办，看它在哪些库位」，
+ * StockRow 是「已知库位，看这里有哪些手办」。出库、转储的表单都用后者 ——
+ * 先选库位，再从该库位实际有货的清单里挑，这样商品档案已下架（但货还在）
+ * 的款式也能正常出库清仓。
+ */
+export interface StockRow {
+  /** stock.id */
+  id: number
+  productId: number
+  productName: string
+  productCode?: string | null
+  brand?: string | null
+  warehouseId: number
+  warehouseName?: string | null
+  shelfId?: number | null
+  shelfCode?: string | null
+  /** 在库件数（可出库上限） */
+  quantity: number
+  /** 加权平均成本，出库 / 转储按这个结转 */
+  avgCost: number
+  amount: number
+  /** 商品档案已下架，但库存还在 */
+  productOffline?: boolean
+}
+
 export interface StockQueryParams {
   page?: number
   size?: number
@@ -74,3 +102,11 @@ export const getStockSummaryApi = () =>
 
 export const getStockLocationsApi = (productId: number) =>
   request<StockLocation[]>({ url: `/stock/${productId}/locations`, method: 'get' })
+
+/**
+ * 某库位上的库存行，出库 / 转储表单的明细下拉用。
+ * 不传 shelfId 时返回该仓库下**全部货架**的库存（一行一个库位），
+ * 不是只取「未指定货架」那一层——后端 StockService.rows 的注释为准。
+ */
+export const getStockRowsApi = (params: { warehouseId: number; shelfId?: number | null; keyword?: string }) =>
+  request<StockRow[]>({ url: '/stock/rows', method: 'get', params })

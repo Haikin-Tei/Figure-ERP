@@ -417,7 +417,7 @@ function fromNow(value?: string) {
 
 const quickLinks = [
   { title: '手办列表', path: '/stock/figure', icon: Goods },
-  { title: '入库记录', path: '/stock/inbound', icon: Box },
+  { title: '出入库记录', path: '/stock/record', icon: Box },
   { title: '货架管理', path: '/stock/shelves', icon: Grid },
   { title: '所有订单', path: '/order/list', icon: Document },
   { title: '物流查询', path: '/logistics/query', icon: Van },
