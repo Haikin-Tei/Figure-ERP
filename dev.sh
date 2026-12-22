@@ -42,7 +42,7 @@ pid_cwd() {
 
 # 只停止「工作目录属于本项目」的进程，避免误杀同样占用 5173 的其他项目
 stop_project_port() {
-  local port="$1" expect="$2" pid cwd found=0
+  local port="$1" expect="$2" quiet="${3:-}" pid cwd found=0 i=0
   for pid in $(port_pids "$port"); do
     cwd="$(pid_cwd "$pid")"
     case "$cwd" in
@@ -56,7 +56,30 @@ stop_project_port() {
         ;;
     esac
   done
-  [ "$found" = 1 ] || say "  端口 ${port} 上没有本项目的进程"
+
+  if [ "$found" = 0 ]; then
+    [ -n "$quiet" ] || say "  端口 ${port} 上没有本项目的进程"
+    return 0
+  fi
+
+  # SIGTERM 有时杀不掉：Vite 的事件循环卡死后会忽略 TERM，表现为端口还在监听、
+  # 但请求一个字节都不返回（浏览器一直转圈 / 前端页面白屏）。等 5 秒还不退就补 SIGKILL。
+  while [ "$i" -lt 5 ] && [ -n "$(port_pids "$port")" ]; do
+    sleep 1
+    i=$((i + 1))
+  done
+  if [ -n "$(port_pids "$port")" ]; then
+    for pid in $(port_pids "$port"); do
+      cwd="$(pid_cwd "$pid")"
+      case "$cwd" in
+        "$expect"|"$expect"/*)
+          say "  PID=${pid} 未响应 SIGTERM，强制结束"
+          kill -9 "$pid" 2>/dev/null || true
+          ;;
+      esac
+    done
+    sleep 1
+  fi
 }
 
 wait_port_free() {
@@ -91,7 +114,11 @@ say "=============================================="
 say ""
 say "[1/4] 清理旧进程"
 stop_project_port "$PORT_SERVER" "$SERVER_DIR"
-stop_project_port "$PORT_FRONT" "$FRONT_DIR"
+# 前端要把顺延端口一起清：上次启动如果因 5173 被占用跑到了 5174/5175，
+# 这些进程不清掉就会一直占着端口，下次又顺延，越跑越乱。
+for p in "$PORT_FRONT" 5174 5175 5176; do
+  stop_project_port "$p" "$FRONT_DIR" quiet
+done
 wait_port_free "$PORT_SERVER"
 wait_port_free "$PORT_FRONT"
 
@@ -124,7 +151,21 @@ say "[4/4] 等待服务就绪"
 backend_ok=0
 frontend_ok=0
 wait_http "http://localhost:$PORT_SERVER/api/system/health" "后端" 150 "$LOG_DIR/server.log" && backend_ok=1
-wait_http "http://localhost:$PORT_FRONT/" "前端" 90 "$LOG_DIR/front.log" && frontend_ok=1
+
+# 5173 被别的项目占用时 Vite 会顺延到 5174 / 5175，从日志里读真实端口。
+# 不读的话下面会一直等 5173 等到超时，明明起来了还报「前端未就绪」。
+actual_front_port="$PORT_FRONT"
+i=0
+while [ "$i" -lt 30 ]; do
+  detected=$(sed -n 's#.*Local: *http://localhost:\([0-9][0-9]*\)/.*#\1#p' "$LOG_DIR/front.log" 2>/dev/null | head -n 1)
+  if [ -n "$detected" ]; then
+    actual_front_port="$detected"
+    break
+  fi
+  sleep 1
+  i=$((i + 1))
+done
+wait_http "http://localhost:$actual_front_port/" "前端" 60 "$LOG_DIR/front.log" && frontend_ok=1
 
 say ""
 say "----------------------------------------------"
@@ -133,7 +174,10 @@ if [ "$backend_ok" = 1 ] && [ "$frontend_ok" = 1 ]; then
 else
   say " 有服务未就绪，见上方日志"
 fi
-say " 前端页面  http://localhost:5173/"
+if [ "$actual_front_port" != "$PORT_FRONT" ]; then
+  say " 注意：${PORT_FRONT} 被其他项目占用，前端已改用 ${actual_front_port}，请访问下面这个端口"
+fi
+say " 前端页面  http://localhost:$actual_front_port/"
 say " 后端接口  http://localhost:8080/api/"
 say " 接口文档  http://localhost:8080/swagger-ui.html"
 say ""

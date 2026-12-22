@@ -9,6 +9,9 @@ import com.figureerp.module.stock.vo.StockVO;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.Map;
 
 /**
@@ -44,6 +47,7 @@ public final class StockConverter {
         vo.setAmount(scale(s.getTotalCost()));
         vo.setAvgCost(average(s.getTotalCost(), vo.getQuantity()));
         vo.setLastInboundTime(s.getLastInboundTime());
+        vo.setInStockDays(inStockDays(s.getLastInboundTime()));
         return vo;
     }
 
@@ -83,8 +87,24 @@ public final class StockConverter {
         vo.setTotalAmount(amount);
         vo.setAvgCost(average(amount, quantity));
         vo.setLocationCount(toInt(row.get("locationCount")));
-        vo.setLastInboundTime(toDateTime(row.get("lastInboundTime")));
+        LocalDateTime lastInbound = toDateTime(row.get("lastInboundTime"));
+        vo.setLastInboundTime(lastInbound);
+        vo.setInStockDays(inStockDays(lastInbound));
         return vo;
+    }
+
+    /**
+     * 在库天数 = 今天 − 最近入库日期（自然日差）。
+     * <p>
+     * 只按日期相减，不看时分秒：10-26 入库，10-27 任一时刻看都是 1 天，和库管员掰手指数的口径一致；
+     * 入库时间缺失返回 null（前端显示「—」）；入库时间晚于今天（异常数据）按 0 天处理，不出现负数。
+     */
+    public static Integer inStockDays(LocalDateTime lastInboundTime) {
+        if (lastInboundTime == null) {
+            return null;
+        }
+        long days = ChronoUnit.DAYS.between(lastInboundTime.toLocalDate(), LocalDate.now());
+        return (int) Math.max(days, 0);
     }
 
     /** 均价 = 成本总额 / 数量；数量为 0 时返回 0，避免除零 */

@@ -6,6 +6,7 @@ import { PieChart, TrendCharts, HomeFilled } from '@element-plus/icons-vue'
 import { menuData, type MenuItem } from './menuConfig'
 import { useUserStore } from '@/stores/user'
 import { canViewDashboard } from '@/utils/role'
+import type { UserInfo } from '@/api/auth'
 
 const route = useRoute()
 const userStore = useUserStore()
@@ -25,20 +26,22 @@ const showDashboard = computed(() => canViewDashboard(userStore.userInfo))
  * 规则：`roles` 不填 = 所有人可见；填了就把当前角色不在名单里的项去掉。
  * 父级（含三层）在子项被清空后一并隐藏 —— 否则会出现「点开物流管理只有一个空目录」。
  */
-function filterByRole(items: MenuItem[], role: string): MenuItem[] {
+function filterByRole(items: MenuItem[], user?: UserInfo | null): MenuItem[] {
+  const role = user?.role ?? ''
   return items
     .map((item) => ({
       ...item,
-      children: item.children ? filterByRole(item.children, role) : undefined
+      children: item.children ? filterByRole(item.children, user) : undefined
     }))
     .filter((item) => {
       if (item.roles && !item.roles.includes(role)) return false
+      if (item.when && !item.when(user)) return false
       if (item.children && item.children.length === 0) return false
       return true
     })
 }
 
-const visibleMenu = computed(() => filterByRole(menuData, userStore.userInfo?.role ?? ''))
+const visibleMenu = computed(() => filterByRole(menuData, userStore.userInfo))
 </script>
 
 <template>

@@ -30,6 +30,6 @@ public class StockQuery {
     @Schema(description = "只看某个仓库的库存，warehouse.id")
     private Long warehouseId;
 
-    @Schema(description = "排序：QUANTITY 库存件数降序（默认）/ AMOUNT 库存金额降序 / RECENT 最近入库优先 / NAME 名称升序")
+    @Schema(description = "排序：QUANTITY 库存件数降序（默认）/ AMOUNT 库存金额降序 / RECENT 最近入库优先 / OLDEST 在库最久优先（最近入库时间升序，无入库时间排最后）/ NAME 名称升序")
     private String sortBy;
 }

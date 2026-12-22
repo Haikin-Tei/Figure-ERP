@@ -3,6 +3,8 @@ import request from './request'
 /** 后端 /api/system/health 返回结构 */
 export interface HealthInfo {
   status: string
+  /** 运行环境：dev 开发 / test 测试 / prod 生产 */
+  env?: string
   app: string
   version: string
   javaVersion: string

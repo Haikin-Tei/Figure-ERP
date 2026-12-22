@@ -5,8 +5,9 @@
  *  1. 菜单入口、面包屑「库存管理 / 手办列表」
  *  2. 统计卡 4 张都有值，且与列表数据对得上
  *  3. 列表从后端加载库存（后端由入库单确认入库后累加，这里只读不造数据）
- *  4. 关键字筛选、仓库筛选、排序切换
- *  5. 库位明细抽屉：点开后能看到仓库 / 货架与数量
+ *  3.1 在库时间列：标题存在；每行「N 天」= 今天 − 最近入库日期（自然日差）；<30 绿 / 30~89 黄 / ≥90 红
+ *  4. 关键字筛选、仓库筛选、排序切换（含「在库最久↓」按在库天数从大到小）
+ *  5. 库位明细抽屉：点开后能看到仓库 / 货架与数量，最近入库下方显示「在库 N 天」
  *  6. 缩略图点开看大图（el-image 预览，Esc 关闭）
  *  7. 无运行时报错
  *
@@ -19,6 +20,13 @@ const CHROME =
   process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
 let failed = 0
+/** 与后端同口径：今天 − 入库日期（自然日差，只看日期） */
+function dayDiff(dateStr) {
+  const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number)
+  const now = new Date()
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  return Math.round((today - new Date(y, m - 1, d)) / 86400000)
+}
 function check(ok, label, extra = '') {
   if (ok) {
     console.log(`✓ ${label}${extra ? ' — ' + extra : ''}`)
@@ -75,6 +83,52 @@ function check(ok, label, extra = '') {
     check(/件/.test(bodyText), '数量列带「件」单位')
     check(/¥/.test(bodyText), '金额列带 ¥ 符号')
 
+    /* ---------- 3.1 在库时间列 ---------- */
+    const headers = (await page.locator('.el-table__header-wrapper th .cell').allInnerTexts()).map((t) => t.trim())
+    const daysIdx = headers.indexOf('在库时间')
+    const inboundIdx = headers.indexOf('最近入库')
+    check(headers.includes('在库时间'), '表头新增「在库时间」列', headers.join(' | '))
+
+    // 读当前列表每行的最近入库 / 在库时间文本与标签样式
+    const readRows = async () => {
+      const rows = page.locator('.el-table__body .el-table__row')
+      const n = await rows.count()
+      const out = []
+      for (let i = 0; i < n; i++) {
+        const cells = (await rows.nth(i).locator('td .cell').allInnerTexts()).map((t) =>
+          t.replace(/\s+/g, ' ').trim()
+        )
+        const tag = rows.nth(i).locator('.stock-days-tag')
+        const tagClass = (await tag.count()) ? await tag.first().getAttribute('class') : ''
+        const tagText = (await tag.count()) ? (await tag.first().innerText()).replace(/\s+/g, ' ').trim() : ''
+        out.push({ inbound: cells[inboundIdx] || '', daysCell: cells[daysIdx] || '', tagClass: tagClass || '', tagText })
+      }
+      return out
+    }
+
+    const daysRows = await readRows()
+    const expectedDays = daysRows.map((r) => (/^\d{4}-\d{2}-\d{2}/.test(r.inbound) ? dayDiff(r.inbound) : null))
+    check(
+      daysRows.length >= 1 && daysRows.every((r, i) => expectedDays[i] !== null && r.tagText === `${expectedDays[i]} 天`),
+      '在库时间 = 今天 − 最近入库日期（自然日差）',
+      daysRows.map((r, i) => `${r.inbound.slice(0, 10)} → ${r.tagText}（应 ${expectedDays[i]} 天）`).join(' | ')
+    )
+    check(
+      daysRows.every((r, i) => {
+        const d = expectedDays[i]
+        const want = d >= 90 ? 'el-tag--danger' : d >= 30 ? 'el-tag--warning' : 'el-tag--success'
+        return r.tagClass.includes(want)
+      }),
+      '在库时间配色：<30 天绿 / 30~89 天黄 / ≥90 天红',
+      daysRows.map((r) => r.tagClass.replace(/el-tag--(small|plain)/g, '').trim()).join(' | ')
+    )
+    const tipText = await page.locator('.data-tip').innerText()
+    check(
+      tipText.includes('在库时间') && tipText.includes('30 天') && tipText.includes('在库最久'),
+      '筛选栏提示说明在库时间口径与提醒阈值',
+      tipText.replace(/\s+/g, ' ').trim()
+    )
+
     // 状态标签只在「已下架 / 已停用」时渲染，正常在售不显示标签；
     // 原断言里的「在售」字样代码中并不存在（历史遗留），改为断言名称列有内容
     const nameText = await page
@@ -117,6 +171,23 @@ function check(ok, label, extra = '') {
     const amountRows = await page.locator('.el-table__body .el-table__row').count()
     check(amountRows >= 1, '切换「库存金额↓」排序后正常返回', `${amountRows} 行`)
 
+    // 「在库最久↓」：入库越早（在库天数越大）越靠前，方便优先推销难卖的货
+    await page.locator('.filter-bar .el-select').nth(1).click()
+    await page.waitForTimeout(300)
+    await page.locator('.el-select-dropdown__item:visible:has-text("在库最久")').first().click()
+    await page.waitForTimeout(800)
+    const oldestRows = await readRows()
+    const oldestDays = oldestRows.map((r) => {
+      const m = r.tagText.match(/^(\d+) 天$/)
+      return m ? Number(m[1]) : null
+    })
+    check(
+      oldestDays.length >= 1 &&
+        oldestDays.every((v, i) => v !== null && (i === 0 || oldestDays[i - 1] >= v)),
+      '切换「在库最久↓」后按在库天数从大到小排列',
+      oldestDays.join(' → ')
+    )
+
     /* ---------- 7. 库位明细抽屉 ---------- */
     await page.locator('.el-table__row').first().locator('button:has-text("库位明细")').click()
     // 页面上还有「个人信息」等抽屉，按标题定位到本页的那个
@@ -128,6 +199,25 @@ function check(ok, label, extra = '') {
     check(/上海库|北京库|广州库/.test(drawerText), '抽屉里能看到仓库名')
     check(/件/.test(drawerText) && /¥/.test(drawerText), '抽屉明细含数量与金额')
     check(drawerText.includes('在库件数') && drawerText.includes('库存金额'), '抽屉顶部有汇总信息')
+    check(drawerText.includes('在库时间'), '抽屉明细表头含「在库时间」')
+    const locDays = await drawer
+      .locator('.el-table__row')
+      .evaluateAll((rows) =>
+        rows.map((row) => {
+          const tds = row.querySelectorAll('td')
+          const last = tds[tds.length - 1]
+          return { inbound: (last?.querySelector('div:first-child')?.textContent || '').trim(), days: (last?.querySelector('.loc-days')?.textContent || '').replace(/\s+/g, ' ').trim() }
+        })
+      )
+    check(
+      locDays.length >= 1 &&
+        locDays.every((r) => {
+          if (!/^\d{4}-\d{2}-\d{2}/.test(r.inbound)) return r.days === ''
+          return r.days === `在库 ${dayDiff(r.inbound)} 天`
+        }),
+      '抽屉每个库位显示「在库 N 天」且与入库日期一致',
+      locDays.map((r) => `${r.inbound.slice(0, 10)} ${r.days}`).join(' | ')
+    )
 
     await page.keyboard.press('Escape')
     await page.waitForTimeout(400)

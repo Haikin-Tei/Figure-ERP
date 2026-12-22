@@ -5,6 +5,8 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Lock, User } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 import { homePathFor } from '@/utils/role'
+import { appEnv, appEnvLabel } from '@/utils/env'
+import EnvBadge from '@/components/EnvBadge.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -12,6 +14,12 @@ const userStore = useUserStore()
 
 const formRef = ref<FormInstance>()
 const loading = ref(false)
+
+/** 测试 / 生产环境不展示开发默认口令，改为提示使用管理员分配的账号 */
+const loginTip =
+  appEnv === 'dev'
+    ? '初始账号 admin / admin123，登录后请及时修改密码'
+    : `当前为${appEnvLabel}，请使用管理员分配的账号登录`
 
 const form = reactive({
   username: 'admin',
@@ -55,6 +63,7 @@ async function handleSubmit() {
 <template>
   <div class="login-page">
     <div class="login-card">
+      <EnvBadge class="login-env-badge" />
       <!-- 左侧品牌区 -->
       <aside class="brand">
         <div class="brand-logo">F</div>
@@ -113,7 +122,7 @@ async function handleSubmit() {
           </el-button>
         </el-form>
 
-        <p class="tip">初始账号 admin / admin123，登录后请及时修改密码</p>
+        <p class="tip">{{ loginTip }}</p>
       </main>
     </div>
   </div>
@@ -129,6 +138,7 @@ async function handleSubmit() {
 }
 
 .login-card {
+  position: relative;
   width: 860px;
   max-width: calc(100vw - 32px);
   min-height: 460px;
@@ -137,6 +147,13 @@ async function handleSubmit() {
   overflow: hidden;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
   background: #fff;
+}
+
+.login-env-badge {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 2;
 }
 
 /* 左侧品牌 */

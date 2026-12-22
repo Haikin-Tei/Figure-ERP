@@ -45,9 +45,19 @@ springdoc:
 
 # 自定义配置
 app:
+  # 运行环境标识：dev 开发 / test 测试 / prod 生产。
+  # 由 deploy/env/<env>.env 的 APP_ENV 注入，默认 dev；
+  # /api/system/health 会把它返回给前端，页面顶栏据此显示环境徽标。
+  env: ${APP_ENV:dev}
   cors:
-    # 允许跨域的前端地址，多个用英文逗号分隔
-    allowed-origins: http://localhost:5173,http://127.0.0.1:5173
+    # 允许跨域的前端地址「模式」，支持 * 通配，多个用英文逗号分隔。
+    # 只写 localhost / 127.0.0.1 不够：浏览器对同源 POST 也会带 Origin，Vite 代理会把该头
+    # 原样转给后端，用电脑 IP（http://192.168.x.x:5173）或手机打开前端时 Origin 就是那个 IP，
+    # 不在白名单里会被 Spring 判 403「Invalid CORS request」，表现是登录、保存一直 403。
+    # 生产环境用环境变量收窄：APP_CORS_ALLOWED_ORIGIN_PATTERNS=https://erp.example.com
+    # 端口写 * 是有意的：5173 被别的项目占用时 Vite 会顺延到 5174/5175，
+    # 端口一变 Origin 就变了，如果这里写死 5173 登录又会 403。
+    allowed-origin-patterns: http://localhost:*,http://127.0.0.1:*,http://192.168.*:*,http://10.*:*,http://172.*:*
   version: @project.version@
   jwt:
     # 生产环境务必用环境变量覆盖：export JWT_SECRET=...
@@ -111,6 +121,24 @@ app:
     enabled: true
   init-overtime:
     # 加班表为空时写入 3 条演示单（待审批 / 已通过 / 已驳回各一条），规则同请假
+    enabled: true
+  init-sales-order:
+    # 订单表为空时写入 6 条演示订单（拼多多 / 抖音直播 / 微信小程序 / 淘宝 / 小红书 / 线下，
+    # 覆盖待发货 / 已发货 / 已完成 / 已取消），商品取自商品档案前 4 个启用商品
+    # 只填空表，不会覆盖页面上改过的数据
+    enabled: true
+  init-key-customer:
+    # 大客户表为空时写入 7 条演示客户（含 1 条停止维护），并按手机号回填历史订单的 customer_id
+    # 生日按「今天 + N 天」生成，所以任何一天首次启动都能看到「临近生日」提醒
+    # 只填空表；回填只写 customer_id 为空的行，不覆盖已关联订单，也不改订单上的客户名快照
+    enabled: true
+  init-auction-order:
+    # 拍卖订单表为空时写入 4 条演示拍卖单（待发货 / 已发货 / 已完成 / 已取消，含二手成色与全新拍品）
+    # 只填空表，不会覆盖页面上改过的数据
+    enabled: true
+  init-presale-order:
+    # 预售订单表为空时写入 5 条演示预售单（待付定金 / 已付定金 / 待付尾款 / 已完成 / 已取消）
+    # 只填空表，不会覆盖页面上改过的数据
     enabled: true
   upload:
     # 商品图片落地目录（相对于应用工作目录，即 server/），完整路径 = {user.dir}/{base-dir}/products

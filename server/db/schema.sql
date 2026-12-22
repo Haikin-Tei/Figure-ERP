@@ -1008,6 +1008,429 @@ CREATE TABLE IF NOT EXISTS `supplier`
 
 
 -- ------------------------------------------------------------
+-- 销售订单（全渠道）
+-- 一条记录 = 一笔在某个渠道成交的订单。
+--
+-- 为什么和 logistics_order 分两张表：订单是「卖出去」的交易事实，
+-- 物流单是「包裹怎么走」的运输事实，一笔订单可能拆成多个包裹、
+-- 一个包裹也可能合并几张订单，混在一起会让两种事实互相打架。
+--
+-- 金额口径（后端算，前端只显示）：
+--   item_amount = Σ(明细 unit_price × quantity)
+--   pay_amount  = item_amount + freight_amount - discount_amount，不足 0 时收口为 0
+--
+-- order_no 不设唯一索引：不同渠道的原始单号常撞车（都是 8 位数字），
+-- 唯一性只在「channel + order_no」这层由 Service 校验，逻辑删除后允许重新录同一个号。
+-- 渠道编码见 SalesChannel，状态见 SalesOrderStatus。
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `sales_order`
+(
+    `id`               bigint        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `order_no`         varchar(40)   NOT NULL COMMENT '订单号：渠道原始单号或 SO+yyyyMMdd+4 位，同渠道内唯一',
+    `channel`          varchar(30)   NOT NULL COMMENT '销售渠道编码，见 SalesChannel：PDD/DOUYIN/MINIAPP/TAOBAO/JD/XHS/WECHAT/OFFLINE/OTHER',
+    `status`           char(1)       NOT NULL DEFAULT 'P' COMMENT '状态：P待发货 S已发货 D已完成 X已取消',
+    `customer_name`    varchar(50)            DEFAULT NULL COMMENT '客户昵称 / 姓名（下单时快照）',
+    `customer_phone`   varchar(30)            DEFAULT NULL COMMENT '客户电话（下单时快照）',
+    `customer_id`      bigint                 DEFAULT NULL COMMENT '大客户 key_customer.id，可空：散客下单不挂档案',
+    `warehouse_id`     bigint                 DEFAULT NULL COMMENT '发货仓库（发货地址），warehouse.id；可空兼容老订单，新增留空默认取上海库（首个使用中的正常仓）',
+    `province`         varchar(50)            DEFAULT NULL COMMENT '收货地址：省 / 直辖市',
+    `city`             varchar(50)            DEFAULT NULL COMMENT '收货地址：市；直辖市这一级是「市辖区」，拼接完整地址时跳过',
+    `district`         varchar(50)            DEFAULT NULL COMMENT '收货地址：区 / 县',
+    `address_detail`   varchar(200)           DEFAULT NULL COMMENT '收货地址：街道 / 路名 + 门牌号',
+    `receiver_address` varchar(500)           DEFAULT NULL COMMENT '完整收货地址：后端按「省 市 区 门牌号」拼接，物流面单 / 导出读这一列',
+    `order_time`       datetime      NOT NULL COMMENT '下单时间（渠道成交时间）',
+    `total_quantity`   int           NOT NULL DEFAULT 0 COMMENT '件数合计，后端按明细重算',
+    `item_amount`      decimal(12, 2) NOT NULL DEFAULT 0.00 COMMENT '商品金额合计（元），后端按明细重算',
+    `freight_amount`   decimal(10, 2) NOT NULL DEFAULT 0.00 COMMENT '运费（元）',
+    `discount_amount`  decimal(10, 2) NOT NULL DEFAULT 0.00 COMMENT '优惠金额（元）',
+    `pay_amount`       decimal(12, 2) NOT NULL DEFAULT 0.00 COMMENT '实付金额（元）= 商品 + 运费 - 优惠，后端计算',
+    `ship_time`        datetime               DEFAULT NULL COMMENT '发货时间：P → S 时写入',
+    `finish_time`      datetime               DEFAULT NULL COMMENT '完成时间：S → D 时写入',
+    `operator`         varchar(50)            DEFAULT NULL COMMENT '经办人姓名，默认取当前登录用户',
+    `remark`           varchar(500)           DEFAULT NULL COMMENT '备注；状态流转会追加留痕行',
+    `create_time`      datetime               DEFAULT NULL COMMENT '创建时间',
+    `update_time`      datetime               DEFAULT NULL COMMENT '更新时间',
+    `deleted`          tinyint       NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
+    PRIMARY KEY (`id`),
+    KEY `idx_order_no` (`order_no`),
+    KEY `idx_channel` (`channel`),
+    KEY `idx_status_time` (`status`, `order_time`),
+    KEY `idx_customer` (`customer_name`, `customer_phone`),
+    KEY `idx_customer_id` (`customer_id`),
+    KEY `idx_warehouse_id` (`warehouse_id`),
+    KEY `idx_order_time` (`order_time`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT ='销售订单（全渠道）';
+
+-- ------------------------------------------------------------
+-- 销售订单明细（一行 = 一款手办 + 单价 + 件数）
+-- order_id 关联 sales_order.id；明细随单保存，编辑时先删后插（同一事务内）。
+-- product_id 可空：渠道订单里常有档案没建的新品 / 同人周边，
+--   强制关联商品目录会让录单卡住；能关联就关联，关联不上只留名称快照。
+-- product_name / product_code / unit_price 都是下单时快照，商品后来改名改价不影响历史单。
+-- amount = unit_price × quantity，落库即固定，不在前端重算。
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `sales_order_item`
+(
+    `id`           bigint        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `order_id`     bigint        NOT NULL COMMENT '所属订单，sales_order.id',
+    `product_id`   bigint                 DEFAULT NULL COMMENT '手办商品 figure_product.id，可空（渠道独有款未建档）',
+    `product_name` varchar(200)  NOT NULL COMMENT '商品名称快照',
+    `product_code` varchar(50)            DEFAULT NULL COMMENT 'SKU / 货号快照',
+    `unit_price`   decimal(10, 2) NOT NULL DEFAULT 0.00 COMMENT '成交单价（元）',
+    `quantity`     int           NOT NULL COMMENT '件数，必须大于 0',
+    `amount`       decimal(12, 2) NOT NULL DEFAULT 0.00 COMMENT '小计（元）= 单价 × 件数，后端重算',
+    `remark`       varchar(255)           DEFAULT NULL COMMENT '备注',
+    `sort_no`      int           NOT NULL DEFAULT 0 COMMENT '排序号',
+    `create_time`  datetime               DEFAULT NULL COMMENT '创建时间',
+    `update_time`  datetime               DEFAULT NULL COMMENT '更新时间',
+    `deleted`      tinyint       NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
+    PRIMARY KEY (`id`),
+    KEY `idx_order_id` (`order_id`),
+    KEY `idx_product_id` (`product_id`),
+    KEY `idx_product_name` (`product_name`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT ='销售订单明细';
+
+
+-- ------------------------------------------------------------
+-- 大客户目录（目录维护 → 大客户目录维护）
+-- 一条记录 = 一位需要长期维护的客户（多为收藏级买家 / 熟客 / 团购团长）。
+--
+-- 和 sales_order.customer_name 的区别：
+--   订单上的客户名是下单时的快照，随手填、可能是昵称、同一个人能写成好几个名字；
+--   本表是客户主数据，一人一行，订单通过 customer_id 指过来，
+--   才能回答「这个客户以前买过什么」。
+--
+-- 生日存完整日期（date）：既能算「还有几天过生日」，也能算年龄，
+-- 送礼档位和祝福话术都用得上；只存月-日就永远算不出年龄。
+--
+-- name / phone 都不建物理唯一索引：逻辑删除后同一姓名要能重新录入，
+-- 唯一性在 Service 层按「未删除记录」范围校验（同 supplier 的做法）。
+-- status：1 维护中 / 0 停止维护 —— 不做物理删除，停掉即可，历史订单仍能回查。
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `key_customer`
+(
+    `id`          bigint      NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `name`        varchar(80) NOT NULL COMMENT '客户姓名 / 称呼，未删除记录内唯一',
+    `phone`       varchar(30)          DEFAULT NULL COMMENT '手机号，用于生日祝福与历史订单匹配',
+    `birthday`    date                 DEFAULT NULL COMMENT '生日（含年份，可算年龄）',
+    `province`    varchar(50)          DEFAULT NULL COMMENT '省 / 直辖市',
+    `city`        varchar(50)          DEFAULT NULL COMMENT '市',
+    `district`    varchar(50)          DEFAULT NULL COMMENT '区 / 县',
+    `address`     varchar(200)         DEFAULT NULL COMMENT '常用收货地址（街道 / 门牌）',
+    `remark`      varchar(500)         DEFAULT NULL COMMENT '备注：偏好、忌口、送礼习惯等',
+    `status`      tinyint     NOT NULL DEFAULT 1 COMMENT '状态：1维护中 0停止维护',
+    `create_time` datetime             DEFAULT NULL COMMENT '创建时间',
+    `update_time` datetime             DEFAULT NULL COMMENT '更新时间',
+    `deleted`     tinyint     NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
+    PRIMARY KEY (`id`),
+    KEY `idx_name` (`name`),
+    KEY `idx_phone` (`phone`),
+    KEY `idx_birthday` (`birthday`),
+    KEY `idx_status` (`status`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT ='大客户目录';
+
+
+-- ------------------------------------------------------------
+-- 回收系统 → 二手商品回收（客户把闲置手办卖回工作室，验货通过后打款收购）
+--
+-- 流程：客户同意回收 → 创建回收单（P 待收货）→ 客户寄货到工作室 →
+--       确认收货（R 待验货）→ 验货通过则「验货收购」（D 已收购，写最终收购价与打款时间），
+--       不合适则「验货退回」（J 已退回）；待收货可取消（X 已取消，可删除）。
+--       二次上架 / 拍卖不在本系统内，后续如需对接另建模块。
+-- recycle_no：留空时后端生成 RC + yyyyMMdd + 4 位流水；手填受 Service 层唯一性校验
+--   （不建物理唯一索引，避免与老数据 / 历史号冲突后无法补救）。
+-- customer_id：可空，关联大客户档案 key_customer.id；
+--   customer_name / customer_phone 保存建单时快照（档案改名不影响历史单）。
+-- item_condition：成色编码，见 RecycleItemCondition（MISB / OPENED / DISPLAYED / DAMAGED）。
+-- 金额列可空：客户期望价 / 我方初估报价建单时可能还没谈定，最终收购价在验货通过时写入。
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `recycle_order`
+(
+    `id`               bigint        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `recycle_no`       varchar(40)   NOT NULL COMMENT '回收单号：留空自动生成 RC+yyyyMMdd+4 位',
+    `customer_id`      bigint                 DEFAULT NULL COMMENT '大客户 key_customer.id，可空：散客不挂档案',
+    `customer_name`    varchar(80)   NOT NULL COMMENT '客户姓名 / 称呼（建单时快照）',
+    `customer_phone`   varchar(30)            DEFAULT NULL COMMENT '客户电话（建单时快照）',
+    `item_name`        varchar(200)  NOT NULL COMMENT '回收商品名称 / 描述',
+    `item_condition`   varchar(20)            DEFAULT NULL COMMENT '成色：MISB全新未拆 OPENED已拆未摆 DISPLAYED已摆无盒 DAMAGED有损缺件',
+    `quantity`         int           NOT NULL DEFAULT 1 COMMENT '回收件数',
+    `expected_amount`  decimal(12,2)          DEFAULT NULL COMMENT '客户期望价（元）',
+    `offer_amount`     decimal(12,2)          DEFAULT NULL COMMENT '我方初估报价（元）',
+    `pay_amount`       decimal(12,2)          DEFAULT NULL COMMENT '最终收购价 / 打款给客户的金额（元）：验货通过时写入',
+    `express_company`  varchar(50)            DEFAULT NULL COMMENT '客户寄回快递公司',
+    `tracking_no`      varchar(60)            DEFAULT NULL COMMENT '客户寄回快递单号',
+    `status`           char(1)       NOT NULL DEFAULT 'P' COMMENT '状态：P待收货 R待验货 D已收购 J已退回 X已取消',
+    `received_time`    datetime               DEFAULT NULL COMMENT '工作室确认收货时间（P → R）',
+    `purchased_time`   datetime               DEFAULT NULL COMMENT '验货通过 / 收购时间（R → D）',
+    `pay_time`         datetime               DEFAULT NULL COMMENT '打款给客户时间（R → D，与收购同时）',
+    `reject_reason`    varchar(255)           DEFAULT NULL COMMENT '验货未通过 / 退回原因（R → J）',
+    `remark`           varchar(500)           DEFAULT NULL COMMENT '备注',
+    `operator`         varchar(50)            DEFAULT NULL COMMENT '创建人（经办人）姓名',
+    `create_time`      datetime               DEFAULT NULL COMMENT '创建时间',
+    `update_time`      datetime               DEFAULT NULL COMMENT '更新时间',
+    `deleted`          tinyint       NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
+    PRIMARY KEY (`id`),
+    KEY `idx_recycle_no` (`recycle_no`),
+    KEY `idx_status` (`status`),
+    KEY `idx_customer_id` (`customer_id`),
+    KEY `idx_create_time` (`create_time`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT ='二手商品回收单';
+
+
+-- ------------------------------------------------------------
+-- 储值卡充值 → 储值卡模板（储值卡充值 → 储值卡模板列表 / 新增储值卡模板）
+-- 一张模板 = 一种充值档位规则：充多少送多少、有效期多久、能否延期。
+-- 例如「充 500 送 100」：pay_amount=500、bonus_amount=100、到账 600。
+--
+-- validity_months：有效期（月），NULL = 长期有效（不受时间限制，没有到期日）。
+--   售出时按「购买时间 + validity_months 个月」算到期时间，长期卡 expire_time 存 NULL。
+-- extend_months：每张售出的卡可申请一次延期，延期时顺延的月数；0 = 不支持延期。
+--   长期有效的卡不需要延期，固定存 0。
+-- status：1 启用 / 0 停用。只允许选启用的模板售卡；已有售卡记录的模板不允许删除，
+--   可改成停用，历史卡快照不受影响。
+-- name 不建物理唯一索引，Service 层按「未删除记录」校验唯一（逻辑删除后可重名）。
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `prepaid_card_template`
+(
+    `id`              bigint        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `name`            varchar(80)   NOT NULL COMMENT '模板名称，如「充500送100」；未删除记录内唯一',
+    `pay_amount`      decimal(12,2) NOT NULL COMMENT '充值金额（客户实付，元）',
+    `bonus_amount`    decimal(12,2) NOT NULL DEFAULT 0.00 COMMENT '赠送金额（元），可为 0',
+    `validity_months` int                    DEFAULT NULL COMMENT '有效期（月）；NULL = 长期有效，不受时间限制',
+    `extend_months`   int           NOT NULL DEFAULT 0 COMMENT '一次延期可延长的月数；0 = 不支持延期；长期有效卡固定 0',
+    `status`          tinyint       NOT NULL DEFAULT 1 COMMENT '状态：1启用 0停用',
+    `remark`          varchar(500)           DEFAULT NULL COMMENT '备注 / 使用说明',
+    `operator`        varchar(50)            DEFAULT NULL COMMENT '创建人姓名',
+    `create_time`     datetime               DEFAULT NULL COMMENT '创建时间',
+    `update_time`     datetime               DEFAULT NULL COMMENT '更新时间',
+    `deleted`         tinyint       NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
+    PRIMARY KEY (`id`),
+    KEY `idx_name` (`name`),
+    KEY `idx_status` (`status`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT ='储值卡充值模板';
+
+
+-- ------------------------------------------------------------
+-- 储值卡充值 → 客户购买储值卡订单（储值卡充值 → 储值卡充值购买记录 / 客户购买储值卡）
+-- 客户买一张卡 = 一条记录（售卡订单与卡号 1:1），不是手办发货订单、不扣库存。
+--
+-- template_name / pay_amount / bonus_amount / validity_months / extend_months 全部是
+--   售卡时的快照：模板后来改名、改充值档位、改有效期，都不影响已售出的卡。
+-- order_no：售卡订单号，后端生成 PC + yyyyMMdd + 4 位流水；
+-- card_no：卡号，后端生成 CD + yyyyMMdd + 4 位流水（取号含已删除记录，号不复用）。
+-- customer_id：可空，关联大客户档案 key_customer.id（散客买卡不挂档案），
+--   customer_name / customer_phone 为售卡时快照。
+-- buy_time：购买时间（默认当前，可回填）；expire_time：到期时间 = 购买时间 + 有效期月数，
+--   长期有效的卡为 NULL。到期是与当前时间比较推导出来的，不设定时任务改状态。
+-- 一次延期：extended 0 未延期 / 1 已延期；延期后 expire_time 顺延 extend_months 个月，
+--   写 extend_time，且每张卡只能办一次。长期有效或 extend_months = 0 的卡不可延期。
+-- status：A 生效 / C 已作废（作废写 cancel_time / cancel_reason，不可恢复，仅已作废可逻辑删除）/
+--   R 已退卡（售后结算，写 refund_type / refund_amount / refund_time / refund_reason / refund_operator）。
+-- 售后消费 / 退货 / 退卡流水见 prepaid_card_flow（v2.25）；consumed_amount / returned_amount
+--   为流水汇总：剩余余额 = pay_amount + bonus_amount - consumed_amount + returned_amount。
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `prepaid_card_order`
+(
+    `id`              bigint        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `order_no`        varchar(40)   NOT NULL COMMENT '售卡订单号：PC + yyyyMMdd + 4 位流水',
+    `card_no`         varchar(40)   NOT NULL COMMENT '卡号：CD + yyyyMMdd + 4 位流水',
+    `template_id`     bigint        NOT NULL COMMENT '储值卡模板 prepaid_card_template.id',
+    `template_name`   varchar(80)   NOT NULL COMMENT '模板名称快照（售卡时）',
+    `pay_amount`      decimal(12,2) NOT NULL COMMENT '实付（充值）金额快照（元）',
+    `bonus_amount`    decimal(12,2) NOT NULL DEFAULT 0.00 COMMENT '赠送金额快照（元）',
+    `validity_months` int                    DEFAULT NULL COMMENT '有效期（月）快照；NULL = 长期有效',
+    `extend_months`   int           NOT NULL DEFAULT 0 COMMENT '一次延期可延长月数快照；0 = 不支持延期',
+    `customer_id`     bigint                 DEFAULT NULL COMMENT '大客户 key_customer.id，可空：散客不挂档案',
+    `customer_name`   varchar(80)   NOT NULL COMMENT '客户姓名 / 称呼（售卡时快照）',
+    `customer_phone`  varchar(30)            DEFAULT NULL COMMENT '客户电话（售卡时快照）',
+    `buy_time`        datetime      NOT NULL COMMENT '购买时间（有效期起算点）',
+    `expire_time`     datetime               DEFAULT NULL COMMENT '到期时间；NULL = 长期有效',
+    `extended`        tinyint       NOT NULL DEFAULT 0 COMMENT '是否已申请过一次延期：0否 1是',
+    `extend_time`     datetime               DEFAULT NULL COMMENT '延期办理时间',
+    `consumed_amount` decimal(12,2) NOT NULL DEFAULT 0.00 COMMENT '累计消费金额（储值扣款，含赠送部分）',
+    `returned_amount` decimal(12,2) NOT NULL DEFAULT 0.00 COMMENT '累计退货回退金额（退货把消费退回卡内）',
+    `refund_type`     varchar(20)            DEFAULT NULL COMMENT '退卡方式：FULL全额退（未消费）/ PROPORTIONAL按比例退（已消费）',
+    `refund_amount`   decimal(12,2)          DEFAULT NULL COMMENT '退卡退款金额（元）',
+    `refund_time`     datetime               DEFAULT NULL COMMENT '退卡时间',
+    `refund_reason`   varchar(255)           DEFAULT NULL COMMENT '退卡原因',
+    `refund_operator` varchar(50)            DEFAULT NULL COMMENT '退卡经办人',
+    `status`          char(1)       NOT NULL DEFAULT 'A' COMMENT '状态：A生效 C已作废 R已退卡（过期/长期有效由 expire_time 推导）',
+    `cancel_reason`   varchar(255)           DEFAULT NULL COMMENT '作废原因',
+    `cancel_time`     datetime               DEFAULT NULL COMMENT '作废时间',
+    `remark`          varchar(500)           DEFAULT NULL COMMENT '备注',
+    `operator`        varchar(50)            DEFAULT NULL COMMENT '售卡经办人姓名',
+    `create_time`     datetime               DEFAULT NULL COMMENT '创建时间',
+    `update_time`     datetime               DEFAULT NULL COMMENT '更新时间',
+    `deleted`         tinyint       NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
+    PRIMARY KEY (`id`),
+    KEY `idx_order_no` (`order_no`),
+    KEY `idx_card_no` (`card_no`),
+    KEY `idx_template_id` (`template_id`),
+    KEY `idx_customer_id` (`customer_id`),
+    KEY `idx_buy_time` (`buy_time`),
+    KEY `idx_status` (`status`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT ='储值卡充值售卡订单';
+
+
+-- ------------------------------------------------------------
+-- 储值卡充值 → 储值卡售后（消费 / 退货回退 / 退卡流水）
+-- 一条流水 = 一次储值卡资金变动，按 type 区分：
+--   C 消费扣款（余额减少，consumed_amount 累加）/ T 退货回退（退货把消费退回卡内，
+--   returned_amount 累加）/ F 退卡结算（退卡时按规则退款并写卡状态 R）。
+-- amount 统一存正数，方向由 type 决定；业务时间取 flow_time（可回填，不能晚于当前）。
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `prepaid_card_flow`
+(
+    `id`          bigint        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `card_id`     bigint        NOT NULL COMMENT '储值卡订单 prepaid_card_order.id',
+    `card_no`     varchar(40)   NOT NULL COMMENT '卡号快照',
+    `type`        char(1)       NOT NULL COMMENT '流水类型：C消费扣款 T退货回退 F退卡结算',
+    `amount`      decimal(12,2) NOT NULL COMMENT '金额（元，正数；按 type 区分扣减 / 回补）',
+    `flow_time`   datetime      NOT NULL COMMENT '业务发生时间',
+    `remark`      varchar(255)           DEFAULT NULL COMMENT '备注',
+    `operator`    varchar(50)            DEFAULT NULL COMMENT '经办人',
+    `create_time` datetime               DEFAULT NULL COMMENT '创建时间',
+    `update_time` datetime               DEFAULT NULL COMMENT '更新时间',
+    `deleted`     tinyint       NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
+    PRIMARY KEY (`id`),
+    KEY `idx_card_id` (`card_id`),
+    KEY `idx_type` (`type`),
+    KEY `idx_flow_time` (`flow_time`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT ='储值卡消费 / 退货回退 / 退卡流水';
+
+
+-- ------------------------------------------------------------
+-- 订单管理 → 拍卖订单（直播间一口价成交，拍品可为二手 / 全新）
+--
+-- 一条记录 = 一件拍品在直播间按「一口价」成交的订单（不设竞价过程，成交价即 price）。
+-- 拍品多为二手的闲置手办，second_hand = 1 时用 item_condition 记成色
+-- （编码同回收单成色：MISB 全新未拆 / OPENED 已拆未摆 / DISPLAYED 已摆无盒 / DAMAGED 有损缺件），
+-- 全新拍品 second_hand = 0、成色为空。
+-- 拍品可以不关联商品档案（二手 / 未建档的款），product_id 可空，名称 / SKU 为成交时快照。
+-- total_amount = price × quantity，由后端重算，前端只显示。
+-- 状态沿用销售订单状态机（SalesOrderStatus）：P 待发货 → S 已发货 → D 已完成，P / S 可取消成 X；
+--   待发货可编辑；待发货与已取消可逻辑删除。
+-- 单号留空自动生成 AU + yyyyMMdd + 4 位流水（取号含已删除记录），手填在未删除记录内唯一。
+-- 不扣库存：与 sales_order 同一口径，订单只记交易事实，出库走出入库单。
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `auction_order`
+(
+    `id`               bigint        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `auction_no`       varchar(40)   NOT NULL COMMENT '拍卖单号：留空自动生成 AU+yyyyMMdd+4 位',
+    `auction_session`  varchar(100)           DEFAULT NULL COMMENT '直播场次 / 直播间名称，如「抖音直播 · 12月20日晚场」',
+    `auction_time`     datetime      NOT NULL COMMENT '拍卖成交时间',
+    `product_id`       bigint                 DEFAULT NULL COMMENT '关联手办商品 figure_product.id，可空（二手 / 未建档拍品）',
+    `product_name`     varchar(200)  NOT NULL COMMENT '拍品名称快照',
+    `product_code`     varchar(50)            DEFAULT NULL COMMENT 'SKU / 货号快照',
+    `second_hand`      tinyint       NOT NULL DEFAULT 1 COMMENT '是否二手：1是（二手 / 闲置） 0否（全新）',
+    `item_condition`   varchar(20)            DEFAULT NULL COMMENT '成色（二手时）：MISB全新未拆 OPENED已拆未摆 DISPLAYED已摆无盒 DAMAGED有损缺件',
+    `price`            decimal(12, 2) NOT NULL DEFAULT 0.00 COMMENT '一口价（成交单价，元）',
+    `quantity`         int           NOT NULL DEFAULT 1 COMMENT '件数',
+    `total_amount`     decimal(12, 2) NOT NULL DEFAULT 0.00 COMMENT '成交金额（元）= 一口价 × 件数，后端重算',
+    `customer_id`      bigint                 DEFAULT NULL COMMENT '大客户 key_customer.id，可空：散客不挂档案',
+    `customer_name`    varchar(80)   NOT NULL COMMENT '买家昵称 / 姓名（成交时快照）',
+    `customer_phone`   varchar(30)            DEFAULT NULL COMMENT '买家电话（成交时快照）',
+    `warehouse_id`     bigint                 DEFAULT NULL COMMENT '发货仓库 warehouse.id，可空',
+    `province`         varchar(50)            DEFAULT NULL COMMENT '收货地址：省 / 直辖市',
+    `city`             varchar(50)            DEFAULT NULL COMMENT '收货地址：市；直辖市这一级是「市辖区」，拼接时跳过',
+    `district`         varchar(50)            DEFAULT NULL COMMENT '收货地址：区 / 县',
+    `address_detail`   varchar(200)           DEFAULT NULL COMMENT '收货地址：街道 / 路名 + 门牌号',
+    `receiver_address` varchar(500)           DEFAULT NULL COMMENT '完整收货地址：后端按「省 市 区 门牌号」拼接',
+    `status`           char(1)       NOT NULL DEFAULT 'P' COMMENT '状态：P待发货 S已发货 D已完成 X已取消',
+    `ship_time`        datetime               DEFAULT NULL COMMENT '发货时间（P → S）',
+    `finish_time`      datetime               DEFAULT NULL COMMENT '完成时间（S → D）',
+    `operator`         varchar(50)            DEFAULT NULL COMMENT '经办人姓名',
+    `remark`           varchar(500)           DEFAULT NULL COMMENT '备注；状态流转会追加留痕',
+    `create_time`      datetime               DEFAULT NULL COMMENT '创建时间',
+    `update_time`      datetime               DEFAULT NULL COMMENT '更新时间',
+    `deleted`          tinyint       NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
+    PRIMARY KEY (`id`),
+    KEY `idx_auction_no` (`auction_no`),
+    KEY `idx_status_time` (`status`, `auction_time`),
+    KEY `idx_customer_id` (`customer_id`),
+    KEY `idx_second_hand` (`second_hand`),
+    KEY `idx_auction_time` (`auction_time`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT ='拍卖订单（直播间一口价）';
+
+
+-- ------------------------------------------------------------
+-- 订单管理 → 预售订单（新货预告：先收定金，到货后收尾款）
+--
+-- 一条记录 = 一位客户对一款预售新货的预购单：
+--   P 待付定金 → A 已付定金（待到货）→ B 待付尾款（货已到、等客户补款）→ D 已完成（尾款收齐）；
+--   P / A / B 均可取消成 X（记 cancel_time / cancel_reason），终态不可回退。
+-- 金额口径（后端重算）：
+--   total_amount = unit_price × quantity；balance_amount = total_amount − deposit_amount；
+--   deposit_amount 必须 > 0 且 < total_amount（要付一部分定金、到货后还要付尾款）。
+-- 交期不定、不受时效影响：本表**不设到期时间 / 失效时间**，也没有任何按时间自动取消 / 逾期的逻辑；
+--   arrival_note 只是给人看的到货说明（如「预计 2027 年 3 月到货，以实际到货为准」），可空。
+-- 时间戳：presale_time 为预售下单时间（业务时间，列表按它筛选 / 倒序）；
+--   deposit_time / arrival_time / balance_time / finish_time / cancel_time 在状态流转时写入。
+-- 单号留空自动生成 PS + yyyyMMdd + 4 位流水（取号含已删除记录），手填在未删除记录内唯一。
+-- 可编辑：仅 P / A / B（已完成、已取消不可改）；可删除：仅 P（未收款）与 X（已取消）。
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `presale_order`
+(
+    `id`               bigint        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `presale_no`       varchar(40)   NOT NULL COMMENT '预售单号：留空自动生成 PS+yyyyMMdd+4 位',
+    `presale_time`     datetime      NOT NULL COMMENT '预售下单时间（业务时间）',
+    `product_id`       bigint                 DEFAULT NULL COMMENT '关联手办商品 figure_product.id，可空',
+    `product_name`     varchar(200)  NOT NULL COMMENT '预售商品名称快照',
+    `product_code`     varchar(50)            DEFAULT NULL COMMENT 'SKU / 货号快照',
+    `quantity`         int           NOT NULL DEFAULT 1 COMMENT '件数',
+    `unit_price`       decimal(12, 2) NOT NULL DEFAULT 0.00 COMMENT '预售价（单价，元）',
+    `total_amount`     decimal(12, 2) NOT NULL DEFAULT 0.00 COMMENT '订单总额（元）= 单价 × 件数，后端重算',
+    `deposit_amount`   decimal(12, 2) NOT NULL DEFAULT 0.00 COMMENT '定金（元）：下单时收取，必须大于 0 且小于订单总额',
+    `balance_amount`   decimal(12, 2) NOT NULL DEFAULT 0.00 COMMENT '尾款（元）= 订单总额 − 定金，后端重算',
+    `arrival_note`     varchar(200)           DEFAULT NULL COMMENT '到货说明（自由文本，可空；交期不定，不设时效、不作逾期判断）',
+    `customer_id`      bigint                 DEFAULT NULL COMMENT '大客户 key_customer.id，可空：散客不挂档案',
+    `customer_name`    varchar(80)   NOT NULL COMMENT '客户姓名 / 昵称（下单时快照）',
+    `customer_phone`   varchar(30)            DEFAULT NULL COMMENT '客户电话（下单时快照）',
+    `warehouse_id`     bigint                 DEFAULT NULL COMMENT '发货仓库 warehouse.id，可空',
+    `province`         varchar(50)            DEFAULT NULL COMMENT '收货地址：省 / 直辖市',
+    `city`             varchar(50)            DEFAULT NULL COMMENT '收货地址：市；直辖市这一级是「市辖区」，拼接时跳过',
+    `district`         varchar(50)            DEFAULT NULL COMMENT '收货地址：区 / 县',
+    `address_detail`   varchar(200)           DEFAULT NULL COMMENT '收货地址：街道 / 路名 + 门牌号',
+    `receiver_address` varchar(500)           DEFAULT NULL COMMENT '完整收货地址：后端按「省 市 区 门牌号」拼接',
+    `status`           char(1)       NOT NULL DEFAULT 'P' COMMENT '状态：P待付定金 A已付定金（待到货） B待付尾款（货到） D已完成 X已取消',
+    `deposit_time`     datetime               DEFAULT NULL COMMENT '定金收取时间（P → A）',
+    `arrival_time`     datetime               DEFAULT NULL COMMENT '到货时间（A → B）',
+    `balance_time`     datetime               DEFAULT NULL COMMENT '尾款收取时间（B → D）',
+    `finish_time`      datetime               DEFAULT NULL COMMENT '完成时间（B → D）',
+    `cancel_time`      datetime               DEFAULT NULL COMMENT '取消时间（→ X）',
+    `cancel_reason`    varchar(255)           DEFAULT NULL COMMENT '取消原因（→ X 时写入）',
+    `operator`         varchar(50)            DEFAULT NULL COMMENT '经办人姓名',
+    `remark`           varchar(500)           DEFAULT NULL COMMENT '备注；状态流转会追加留痕',
+    `create_time`      datetime               DEFAULT NULL COMMENT '创建时间',
+    `update_time`      datetime               DEFAULT NULL COMMENT '更新时间',
+    `deleted`          tinyint       NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
+    PRIMARY KEY (`id`),
+    KEY `idx_presale_no` (`presale_no`),
+    KEY `idx_status` (`status`),
+    KEY `idx_customer_id` (`customer_id`),
+    KEY `idx_presale_time` (`presale_time`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT ='预售订单（定金 + 尾款，交期不定不设时效）';
+
+
+-- ------------------------------------------------------------
 -- 增量变更（对已经建好的库需要手工执行一次；新库由上面的建表语句直接包含）
 --
 -- v2.8：入库单关联供应商目录
@@ -1058,3 +1481,137 @@ CREATE TABLE IF NOT EXISTS `supplier`
 -- ALTER TABLE `figure_product`
 --     ADD COLUMN `barcode` varchar(50) DEFAULT NULL COMMENT '品类条形码（EAN/UPC），可空；同品类可共用，不设唯一' AFTER `code`,
 --     ADD INDEX `idx_barcode` (`barcode`);
+
+-- ------------------------------------------------------------
+-- v2.19：大客户目录 + 销售订单关联大客户
+--
+--   1) key_customer 表由上面的 CREATE TABLE 直接创建，老库无需手工建表。
+--
+--   2) sales_order.customer_id：可空。
+--      散客下单照旧只填 customer_name / customer_phone，不挂档案；
+--      只有从大客户目录选中的客户才写 customer_id，
+--      「客户买过什么」按这个 id 查，不靠姓名 / 电话模糊匹配（昵称一改就断链）。
+--      建表段里已有该列与 idx_customer_id，重复执行报「Duplicate column」即已加过。
+-- ------------------------------------------------------------
+-- ALTER TABLE `sales_order`
+--     ADD COLUMN `customer_id` bigint DEFAULT NULL COMMENT '大客户 key_customer.id，可空：散客下单不挂档案' AFTER `customer_phone`,
+--     ADD INDEX `idx_customer_id` (`customer_id`);
+
+-- ------------------------------------------------------------
+-- v2.20：销售订单收货地址结构化（省 / 市 / 区 + 门牌号）
+--
+--   1) 新增 province / city / district / address_detail 四列：
+--      录单时地址由「一个输入框」改成「省市区三级联动 + 门牌号」，
+--      三段单独存，才能按省统计运费、对接物流面单、改地址时回填联动框。
+--      直辖市（北京 / 上海 / 天津 / 重庆）的 city 会是「市辖区」，
+--      省直辖县级行政区划的 city 是「县」或「省直辖县级行政区划」：
+--      原值照存（回填要用），拼完整地址时由 Service 跳过这些占位层。
+--
+--   2) receiver_address 由 varchar(255) 放宽到 varchar(500)：
+--      现在存的是「省 + 市 + 区 + 门牌号」拼好的整串（前端 / 物流面单 / 导出都读它），
+--      四段拼起来超过 255 是常事。varchar 扩长是原地改元数据，老数据不受影响。
+--
+--   3) 老订单这四列都是 NULL，receiver_address 里还是整串地址，照常显示；
+--      编辑老订单时前端从整串反解三级，拆不出来就把整串放进门牌号，不丢字。
+--
+--   重复执行会报「Duplicate column」/「Duplicate key name」，说明已经加过了。
+-- ------------------------------------------------------------
+-- ALTER TABLE `sales_order`
+--     ADD COLUMN `province` varchar(50) DEFAULT NULL COMMENT '收货地址：省 / 直辖市' AFTER `customer_id`,
+--     ADD COLUMN `city` varchar(50) DEFAULT NULL COMMENT '收货地址：市；直辖市为「市辖区」' AFTER `province`,
+--     ADD COLUMN `district` varchar(50) DEFAULT NULL COMMENT '收货地址：区 / 县' AFTER `city`,
+--     ADD COLUMN `address_detail` varchar(200) DEFAULT NULL COMMENT '收货地址：街道 / 路名 + 门牌号' AFTER `district`,
+--     MODIFY COLUMN `receiver_address` varchar(500) DEFAULT NULL COMMENT '完整收货地址：后端拼「省 市 区 门牌号」';
+
+-- ------------------------------------------------------------
+-- v2.21：销售订单新增「发货地址」（发货仓库 warehouse_id）
+--
+--   目前实际发货只有上海库（warehouse.id=1），但列建成可指向任意正常仓，
+--   以后新增仓库只需在「仓库设置」里建好（使用中 + 正常仓），
+--   录单弹窗的发货地址下拉会自动带出来，不用再改表改代码。
+--
+--   可空：老订单没有这一列，照常显示；新增录单留空时由后端默认取
+--   首个「使用中 + 正常仓」（按 sort_no 升序，即上海库），编辑不传则保持原值。
+--   退货仓（is_return='Y'）不能作为发货地址，后端校验拦下。
+--
+--   重复执行会报「Duplicate column」/「Duplicate key name」，说明已经加过了。
+-- ------------------------------------------------------------
+-- ALTER TABLE `sales_order`
+--     ADD COLUMN `warehouse_id` bigint DEFAULT NULL COMMENT '发货仓库（发货地址），warehouse.id；可空兼容老订单，新增留空默认上海库' AFTER `customer_id`,
+--     ADD INDEX `idx_warehouse_id` (`warehouse_id`);
+-- UPDATE `sales_order` SET `warehouse_id` = 1 WHERE `warehouse_id` IS NULL AND `deleted` = 0;
+
+-- ------------------------------------------------------------
+-- v2.22：回收系统 —— 二手商品回收（回收单）
+--
+--   新表 recycle_order 由上面的 CREATE TABLE IF NOT EXISTS 直接创建，
+--   老库执行一次建表段即可（表不存在时创建，已存在跳过）。
+--
+--   流程：客户同意回收 → 建回收单（P 待收货）→ 客户寄货到工作室 →
+--         确认收货（R 待验货）→ 验货通过则「验货收购」（D 已收购，写 pay_amount /
+--         purchased_time / pay_time），不合适则「验货退回」（J 已退回，写 reject_reason）；
+--         P 可取消为 X（X 可逻辑删除）。二次上架 / 拍卖不在本系统内。
+--
+--   单号：留空自动生成 RC + yyyyMMdd + 4 位流水；手填唯一性在 Service 层校验，
+--   不建物理唯一索引。customer_id 可空，指向 key_customer.id；
+--   customer_name / customer_phone 保存建单时快照。
+-- ------------------------------------------------------------
+
+-- ------------------------------------------------------------
+-- v2.23：储值卡充值 —— 储值卡模板 + 客户购买储值卡（售卡订单）
+--
+--   两张新表 prepaid_card_template / prepaid_card_order 由上面的
+--   CREATE TABLE IF NOT EXISTS 直接创建，老库执行一次建表段即可
+--   （表不存在时创建，已存在跳过）。
+--
+--   模板：充多少送多少（pay_amount / bonus_amount），validity_months 为 NULL 表示长期有效；
+--         extend_months 为一次延期可延长的月数（0 = 不支持延期，长期有效卡固定 0）。
+--   售卡订单：客户买一张卡一条记录，订单号 PC + yyyyMMdd + 4 位、卡号 CD + yyyyMMdd + 4 位；
+--         模板名 / 金额 / 有效期 / 可延期月数均为售卡时快照，模板改价改规则不影响已售卡。
+--   到期时间：expire_time = buy_time + validity_months 个月，长期有效为 NULL；
+--         展示状态「生效中 / 已过期 / 长期有效 / 已作废」由 expire_time 与当前时间 + status 推导。
+--   延期：每张卡仅可申请一次（extended 0→1），到期时间顺延 extend_months 个月（已过期卡从当前时间起算）。
+--   作废：status A→C，记录 cancel_time / cancel_reason；仅「已作废」可逻辑删除。
+-- ------------------------------------------------------------
+
+
+-- ------------------------------------------------------------
+-- v2.25：储值卡充值 —— 售后（消费登记 / 退货回退 / 退卡结算）
+--
+--   对已建好的库手工执行一次：
+--     ALTER TABLE `prepaid_card_order`
+--       MODIFY COLUMN `status` char(1) NOT NULL DEFAULT 'A'
+--         COMMENT '状态：A生效 C已作废 R已退卡（过期/长期有效由 expire_time 推导）',
+--       ADD COLUMN `consumed_amount` decimal(12,2) NOT NULL DEFAULT 0.00 COMMENT '累计消费金额（储值扣款，含赠送部分）' AFTER `extend_time`,
+--       ADD COLUMN `returned_amount` decimal(12,2) NOT NULL DEFAULT 0.00 COMMENT '累计退货回退金额（退货把消费退回卡内）' AFTER `consumed_amount`,
+--       ADD COLUMN `refund_type` varchar(20) DEFAULT NULL COMMENT '退卡方式：FULL全额退（未消费）/ PROPORTIONAL按比例退（已消费）' AFTER `returned_amount`,
+--       ADD COLUMN `refund_amount` decimal(12,2) DEFAULT NULL COMMENT '退卡退款金额（元）' AFTER `refund_type`,
+--       ADD COLUMN `refund_time` datetime DEFAULT NULL COMMENT '退卡时间' AFTER `refund_amount`,
+--       ADD COLUMN `refund_reason` varchar(255) DEFAULT NULL COMMENT '退卡原因' AFTER `refund_time`,
+--       ADD COLUMN `refund_operator` varchar(50) DEFAULT NULL COMMENT '退卡经办人' AFTER `refund_reason`;
+--     CREATE TABLE IF NOT EXISTS `prepaid_card_flow` ...（见上面的建表段）；
+--
+--   退卡口径（PrepaidRefundCalculator）：
+--     - 未消费（或消费已全部退货回退，净消费 = 0）：全额退实付 pay_amount；
+--     - 已消费（净消费 > 0）：按折扣比例退 —— 折扣率 = pay_amount ÷ (pay_amount + bonus_amount)，
+--       应退金额 = 剩余余额（到账 − 已消费 + 退货回退）× 折扣率（四舍五入保留 2 位）；
+--     - 退货回退：对应消费的退货把消费金额退回卡内（returned_amount 增加，剩余余额回补），
+--       计算退卡金额时按「净消费」口径，回补后可能回到全额退；
+--     - 已过期 / 已作废 / 已退卡 / 余额为 0 的卡不能退卡；退卡后 status = R，写 refund_* 字段并记 F 流水。
+-- ------------------------------------------------------------
+
+-- ------------------------------------------------------------
+-- v2.29：订单管理新增「拍卖订单」与「预售订单」
+--
+--   两张新表 auction_order / presale_order 由上面的 CREATE TABLE IF NOT EXISTS
+--   直接创建，老库执行一次建表段即可（表不存在时创建，已存在跳过）。
+--
+--   拍卖订单：直播间一口价成交，拍品可为二手（second_hand = 1，item_condition 记成色）
+--         或全新；total_amount = price × quantity 后端重算；状态沿用销售订单
+--         P 待发货 → S 已发货 → D 已完成，P / S 可取消成 X；单号 AU + yyyyMMdd + 4 位。
+--   预售订单：新货预告，先收定金、到货后收尾款；total_amount = unit_price × quantity，
+--         balance_amount = total_amount − deposit_amount；状态 P 待付定金 → A 已付定金
+--         （待到货）→ B 待付尾款（货到）→ D 已完成，P / A / B 可取消成 X；
+--         交期不定、不受时效影响（不设到期时间、无自动取消 / 逾期逻辑，arrival_note 仅说明文本）；
+--         单号 PS + yyyyMMdd + 4 位。
+-- ------------------------------------------------------------

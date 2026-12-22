@@ -75,7 +75,10 @@
 
         <div class="flex-grow"></div>
 
-        <span class="data-tip">库存由「出入库记录」的入库单确认后自动累加，出库单与转储会相应扣减，不在此页直接改动</span>
+        <span class="data-tip">
+          库存由「出入库记录」的入库单确认后自动累加，出库单与转储会相应扣减，不在此页直接改动；
+          在库时间 = 今天 − 最近入库时间（天），30 天起黄色提醒、90 天起红色提醒，难卖的货可按「在库最久↓」排序优先推销
+        </span>
       </div>
     </el-card>
 
@@ -146,6 +149,19 @@
         <span class="time-text">{{ formatTime(scope.row.lastInboundTime) }}</span>
       </template>
 
+      <template #inStockDays="scope">
+        <el-tag
+          v-if="scope.row.inStockDays !== null && scope.row.inStockDays !== undefined"
+          size="small"
+          effect="plain"
+          class="stock-days-tag"
+          :type="stockDaysTagType(scope.row.inStockDays)"
+        >
+          {{ scope.row.inStockDays }} 天
+        </el-tag>
+        <span v-else class="time-text muted">—</span>
+      </template>
+
       <template #action="scope">
         <el-button link type="primary" size="small" @click="handleLocations(scope.row)">库位明细</el-button>
       </template>
@@ -187,8 +203,13 @@
         <el-table-column label="金额" width="110" align="right">
           <template #default="{ row }">{{ money(row.amount) }}</template>
         </el-table-column>
-        <el-table-column label="最近入库" width="145">
-          <template #default="{ row }">{{ formatTime(row.lastInboundTime) }}</template>
+        <el-table-column label="最近入库 / 在库时间" width="160">
+          <template #default="{ row }">
+            <div>{{ formatTime(row.lastInboundTime) }}</div>
+            <div v-if="row.inStockDays !== null && row.inStockDays !== undefined" class="loc-days">
+              在库 {{ row.inStockDays }} 天
+            </div>
+          </template>
         </el-table-column>
       </el-table>
     </el-drawer>
@@ -219,6 +240,13 @@ const money = (value?: number | string | null) => {
 /** 后端返回 ISO-8601（2026-11-07T10:30:00），列表里换成 2026-11-07 10:30:00 */
 const formatTime = (value?: string | null) => (value ? value.replace('T', ' ').slice(0, 19) : '-')
 
+/** 在库时间配色：< 30 天绿色（周转快）/ 30~89 天黄色（该推了）/ ≥ 90 天红色（滞销，优先清） */
+const stockDaysTagType = (days: number): 'success' | 'warning' | 'danger' => {
+  if (days >= 90) return 'danger'
+  if (days >= 30) return 'warning'
+  return 'success'
+}
+
 /* ---------------- 统计 ---------------- */
 const summary = ref<StockSummary>({
   skuCount: 0,
@@ -241,6 +269,7 @@ const SORT_OPTIONS = [
   { value: 'QUANTITY', label: '库存件数↓' },
   { value: 'AMOUNT', label: '库存金额↓' },
   { value: 'RECENT', label: '最近入库↓' },
+  { value: 'OLDEST', label: '在库最久↓' },
   { value: 'NAME', label: '名称 A→Z' }
 ]
 
@@ -272,6 +301,7 @@ const columns = ref<Column[]>([
   { prop: 'totalAmount', label: '库存金额', width: 140, align: 'right' },
   { prop: 'locationCount', label: '库位', width: 90, align: 'center' },
   { prop: 'lastInboundTime', label: '最近入库', width: 175 },
+  { prop: 'inStockDays', label: '在库时间', width: 115, align: 'center' },
   { prop: 'action', label: '操作', width: 100, align: 'center', fixed: 'right' }
 ])
 
@@ -500,6 +530,15 @@ onMounted(() => {
   white-space: nowrap;
 }
 
+.time-text.muted {
+  color: #c0c4cc;
+}
+
+.stock-days-tag {
+  min-width: 58px;
+  font-variant-numeric: tabular-nums;
+}
+
 .drawer-head {
   margin-bottom: 12px;
 }
@@ -532,5 +571,12 @@ onMounted(() => {
 
 .loc-extra {
   color: #c0c4cc;
+}
+
+.loc-days {
+  margin-top: 2px;
+  color: #909399;
+  font-size: 12px;
+  line-height: 1.4;
 }
 </style>

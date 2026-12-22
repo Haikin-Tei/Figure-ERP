@@ -1,0 +1,49 @@
+# ============================================================
+# 测试环境（test）：发布前验收 / 联调，数据与开发、生产完全隔离
+#   启动方式：./deploy/deploy.sh test 或 ./deploy/start.sh test
+#   库名默认 figure_erp_test，端口默认 8081（前端入口 8088）
+#   与开发环境一样保留演示数据（app.init-* 默认开启），方便验收
+# ============================================================
+server:
+  port: ${APP_PORT:8081}
+
+spring:
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/${DB_NAME:figure_erp_test}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:}
+    hikari:
+      minimum-idle: 2
+      maximum-pool-size: 10
+      connection-timeout: 10000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+
+# 测试环境不打印 SQL，行为尽量贴近生产
+mybatis-plus:
+  configuration:
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
+
+# 测试环境保留 Swagger，方便联调（生产关闭）
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+
+logging:
+  level:
+    root: info
+    com.figureerp: info
+  file:
+    name: ${APP_LOG_FILE:logs/test/app.log}
+
+app:
+  env: ${APP_ENV:test}
+  cors:
+    # 同源代理部署时浏览器不会跨域；这里放开本机端口，方便直接从别的端口调接口
+    allowed-origin-patterns: ${APP_CORS_ALLOWED_ORIGIN_PATTERNS:http://localhost:*,http://127.0.0.1:*,http://192.168.*:*}
+  upload:
+    # 上传目录按环境隔离，由启动脚本注入绝对路径
+    base-dir: ${APP_UPLOAD_DIR:uploads}

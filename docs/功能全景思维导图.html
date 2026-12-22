@@ -27,6 +27,8 @@
     --c7: #d94a52;
     --c8: #6c7691;
     --c9: #c93f92;
+    --c10: #4b8b3b;
+    --c11: #b06d1f;
   }
 
   @media (prefers-color-scheme: dark) {
@@ -52,6 +54,8 @@
       --c7: #f47077;
       --c8: #94a0b8;
       --c9: #ef6cb4;
+      --c10: #7fd66b;
+      --c11: #f0b35a;
     }
   }
 
@@ -87,7 +91,7 @@
     color: var(--text-2);
     font-size: 13.5px;
     line-height: 1.75;
-    max-width: 760px;
+    max-width: 800px;
   }
 
   .meta {
@@ -170,7 +174,8 @@
     position: relative;
     z-index: 2;
     flex: 0 0 196px;
-    align-self: center;
+    align-self: flex-start;
+    margin-top: 8px;
     margin-right: 56px;
     padding: 22px 18px;
     border-radius: 14px;
@@ -323,6 +328,19 @@
     font-size: 12px;
     color: var(--text-2);
     line-height: 1.55;
+  }
+
+  .leaf .ld b { color: var(--text); font-weight: 600; }
+
+  .leaf .ld code,
+  .leaf .lt code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: .92em;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--chip);
+    border: 1px solid var(--border);
+    color: var(--text);
   }
 
   .leaf .ld::before {
@@ -550,14 +568,15 @@
   <header class="head">
     <h1>手办管理平台 · 功能全景</h1>
     <p>
-      按左侧菜单的真实结构梳理：9 个功能板块、23 个页面，以及模块之间的数据流转。
+      按左侧菜单与路由的真实结构梳理：工作台 / 数据概览 + 9 个菜单板块 + 个人消息，共 11 个板块、35 个页面、214 个后端接口。
       点击任意一级板块可以折叠它的子项。
     </p>
     <div class="meta">
-      <span>整理日期 <b>2026-11-18</b></span>
-      <span>功能板块 <b>9</b></span>
-      <span>页面 <b>23</b></span>
-      <span>后端接口 <b>149</b></span>
+      <span>整理日期 <b>2026-12-22</b></span>
+      <span>功能板块 <b>11</b></span>
+      <span>页面 <b>35</b></span>
+      <span>后端接口 <b>214</b></span>
+      <span>数据表 <b>34</b></span>
       <span>角色层级 <b>3 级</b></span>
     </div>
   </header>
@@ -569,13 +588,13 @@
 
       <div class="root" id="root">
         <div class="r-title">手办管理平台<br />Figure ERP</div>
-        <div class="r-sub">从选品、采购、入库、调拨到出库与物流报价的一体化后台</div>
-        <div class="r-tag">Vue 3 + Spring Boot</div>
+        <div class="r-sub">从选品、采购、入库、调拨、物流报价，到销售订单、拍卖 / 预售、回收、储值卡与经营看板的一站式后台</div>
+        <div class="r-tag">Vue 3 + Spring Boot · v2.30</div>
       </div>
 
       <div class="branches" id="branches">
 
-        <!-- 01 工作台 -->
+        <!-- 01 工作台 / 数据概览 -->
         <div class="branch" style="--c: var(--c1)">
           <div class="lv1">
             <span class="n">01</span>
@@ -586,11 +605,11 @@
           <div class="children">
             <div class="leaf">
               <span class="lt">工作台</span>
-              <span class="ld">默认首页：问候、今日完成率、4 张个人统计卡</span>
+              <span class="ld">所有人的默认首页：问候、今日完成率、4 张个人统计卡</span>
             </div>
             <div class="leaf">
               <span class="lt">今日工作计划</span>
-              <span class="ld">待办增删改、优先级（高/普通/低）、逾期提醒</span>
+              <span class="ld">待办增删改、优先级（高 / 普通 / 低）、逾期提醒</span>
             </div>
             <div class="leaf">
               <span class="lt">消息面板</span>
@@ -598,12 +617,12 @@
             </div>
             <div class="leaf">
               <span class="lt">常用入口</span>
-              <span class="ld">6 个高频页面快捷跳转</span>
+              <span class="ld">6 个高频页面快捷跳转：手办列表 / 出入库记录 / 货架管理 / 所有订单 / 物流查询 / 个人消息</span>
             </div>
             <div class="leaf">
               <span class="lt">数据概览</span>
-              <span class="ld">出入库趋势、分类占比、入库明细</span>
-              <span class="badge warn">样例数据</span>
+              <span class="ld">数据库实时聚合：4 张核心指标（在库件数·成本 / 今日入库 / 待发货 / 本月销售额）+ 6 项运营速览（可点击直达）+ 出入库趋势 7 / 30 / 90 天 + 库存分布（按品牌 / 仓库）+ 最新入库 / 最新订单；仅管理员 / 总经理 / 销售主管可见</span>
+              <span class="badge core">实时数据</span>
             </div>
           </div>
         </div>
@@ -619,34 +638,208 @@
           <div class="children">
             <div class="leaf">
               <span class="lt">手办列表</span>
-              <span class="ld">按款汇总在库件数 / 金额 / 占用库位，展开看各库位明细</span>
+              <span class="ld">按款汇总在库件数 / 成本均价 / 占用库位，展开看各库位明细；在库时间（&lt;30 绿 / 30~89 黄 / ≥90 红）与「在库最久↓」排序</span>
               <span class="badge core">核心</span>
             </div>
             <div class="leaf">
               <span class="lt">出入库记录</span>
-              <span class="ld">一条单表两个方向；入库 4 类、出库 4 类；出库一步生效</span>
+              <span class="ld">一条单表两个方向；入库 4 类、出库 4 类；一张单可跨多个货架；入库两步（待入库 → 确认）、出库一步生效、作废回滚</span>
               <span class="badge core">核心</span>
             </div>
             <div class="leaf">
               <span class="lt">转储</span>
-              <span class="ld">源库位减、目标库位增；跨仓调拨或转为退货库</span>
+              <span class="ld">源库位减、目标库位增；跨仓调拨或转为退货库；自动写两条只读台账，作废双向回滚</span>
               <span class="badge core">核心</span>
             </div>
             <div class="leaf">
               <span class="lt">库位管理</span>
-              <span class="ld">仓库档案：正常仓 / 退货仓，状态为使用中、盘库中、停用中</span>
+              <span class="ld">仓库设置下的仓库档案：正常仓 / 退货仓，状态为使用中、盘库中、停用中</span>
             </div>
             <div class="leaf">
               <span class="lt">货架管理</span>
-              <span class="ld">仓库下挂货架，入库时精确到货架</span>
+              <span class="ld">仓库设置下的货架档案，入库时精确到货架，有库存占用保护</span>
             </div>
           </div>
         </div>
 
-        <!-- 03 商品维护 -->
-        <div class="branch" style="--c: var(--c3)">
+        <!-- 03 物流管理 -->
+        <div class="branch" style="--c: var(--c5)">
           <div class="lv1">
             <span class="n">03</span>
+            <span class="t">物流管理</span>
+            <span class="s">/logistics/*</span>
+            <span class="caret">▾</span>
+          </div>
+          <div class="children">
+            <div class="leaf">
+              <span class="lt">物流单列表</span>
+              <span class="ld">一次发货一张单：供应商 / 运单号 / 收发地址 / 手办明细；状态 已创建 → 运输中 → 已到达（可取消，单向不可回退）；重量按商品带盒重量自动合计；查件对全员开放、录单发货限物流岗 + 管理级</span>
+              <span class="badge core">核心</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">物流价格维护</span>
+              <span class="ld">供应商 × 出发地 × 目的地；首重首价、续重续价、时效；改动走审批（提交变更单 → 审批通过才生效）；菜单只对物流专员 / 物流主管 / 管理员 / 总经理开放</span>
+              <span class="badge core">含审批</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">价格变更单 &amp; 批量全国价</span>
+              <span class="ld">专员提交 → 主管审批；主管提交 → 管理级审批；管理级提交 → 另一名管理级复核，一律不可自审；一次提交 34 条省市价同样走审批，通过后统一生效</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">物流价格查询</span>
+              <span class="ld">输入路线 + 重量，多家快递同台比价，标最低价 / 最快；对全部登录用户开放</span>
+              <span class="badge core">核心</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 04 订单管理 -->
+        <div class="branch" style="--c: var(--c6)">
+          <div class="lv1">
+            <span class="n">04</span>
+            <span class="t">订单管理</span>
+            <span class="s">/order/*</span>
+            <span class="caret">▾</span>
+          </div>
+          <div class="children">
+            <div class="leaf">
+              <span class="lt">所有订单</span>
+              <span class="ld">全渠道销售订单（拼多多 / 抖音 / 小程序 / 淘宝 / 京东 / 小红书 / 微信 / 线下 / 其它）：多行明细、金额后端重算；状态 待发货 → 已发货 → 已完成（可取消）；KPI 与多条件检索；收货地址省市区三级联动 + 门牌号，发货地址取仓库档案；保留新增弹窗</span>
+              <span class="badge core">核心</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">创建常规销售订单</span>
+              <span class="ld">独立录单页：左侧分节表单 + 右侧订单摘要吸顶；默认上海库、下单时间为当前时间；可关联大客户自动带出姓名电话；销售岗 + 主管级可见，保存后回列表</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">拍卖订单</span>
+              <span class="ld">直播间一口价拍卖：拍品分二手（记成色：全新未拆 / 已拆未摆 / 已摆无盒 / 有损缺件）或全新（不记成色）；成交金额 = 一口价 × 件数；只记交易、不扣库存；4 KPI + 筛选 + 详情抽屉；状态同销售订单</span>
+              <span class="badge core">核心</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">新增拍卖订单</span>
+              <span class="ld">独立建单 / 编辑页（<code>?id=</code>，仅待发货可编辑）：直播场次、成交时间、拍品类型与成色、一口价 × 件数实时预览；单号 AU + 日期 + 4 位；写操作限销售岗 + 主管级</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">预售订单</span>
+              <span class="ld">新货预告预售：总额 = 预售价 × 件数，尾款 = 总额 − 定金（定金须 &gt; 0 且 &lt; 总额）；状态 待付定金 → 已付定金 → 待付尾款 → 已完成（可取消并记原因）；<b>交期不定、不受时效影响</b>，不设有效期、无自动取消；4 KPI + 资金概览（已收定金 / 待收尾款 / 已完成成交额）</span>
+              <span class="badge core">核心</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">新增预售订单</span>
+              <span class="ld">独立建单 / 编辑页（<code>?id=</code>，待付定金 / 已付定金 / 待付尾款可编辑）：金额条实时算尾款，定金越界即时提示并拦截；到货说明仅自由文本；单号 PS + 日期 + 4 位；写操作限销售岗 + 主管级</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 05 回收系统 -->
+        <div class="branch" style="--c: var(--c10)">
+          <div class="lv1">
+            <span class="n">05</span>
+            <span class="t">回收系统</span>
+            <span class="s">/recycle/*</span>
+            <span class="caret">▾</span>
+          </div>
+          <div class="children">
+            <div class="leaf">
+              <span class="lt">二手商品回收</span>
+              <span class="ld">客户把闲置手办卖回工作室：建单（待收货）→ 客户寄货 → 确认收货（待验货）→ 验货收购（已收购 · 打款）/ 验货退回（已退回）；待收货可取消（已取消，仅此状态可删除）；KPI（总数 / 待收货 / 待验货 / 已收购 / 累计打款）+ 状态 / 成色 / 关键字 / 日期筛选；二次上架 / 拍卖不在本系统内</span>
+              <span class="badge core">核心</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">新增回收单</span>
+              <span class="ld">独立建单 / 编辑页（<code>?id=</code>，仅待收货可编辑）：可关联大客户自动回填姓名电话，新客户在右侧抽屉直接建档并回填，散客也可手填；写操作限销售岗 + 主管级</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 06 储值卡充值 -->
+        <div class="branch" style="--c: var(--c11)">
+          <div class="lv1">
+            <span class="n">06</span>
+            <span class="t">储值卡充值</span>
+            <span class="s">/prepaid/*</span>
+            <span class="caret">▾</span>
+          </div>
+          <div class="children">
+            <div class="leaf">
+              <span class="lt">储值卡模板列表 / 新增模板</span>
+              <span class="ld">定义「充多少送多少」档位（充 500 送 100 到账 600）、有效期（固定月数 / 长期有效）与一次延期可顺延月数；模板有售卡记录时只能停用不可删；维护限主管级及以上</span>
+              <span class="badge core">核心</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">储值卡购买记录</span>
+              <span class="ld">售卡订单查询：卡号（PC / CD + 日期 + 4 位）、关联客户、实付 / 到账 / 余额；状态 生效中 / 已过期 / 长期有效 / 已作废 / 已退卡；到期时间 = 购买时间 + 有效期；支持一次延期、作废（仅已作废可删）</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">客户购买储值卡</span>
+              <span class="ld">选模板 + 关联大客户（右侧可新增大客户抽屉直接建档并回填）+ 实付金额；购买即建售卡订单并生成卡号；写操作限销售岗 + 主管级</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">储值卡售后</span>
+              <span class="ld">消费登记（按到账面额扣减）、退货回退（把消费金额补回卡内）、退卡结算（未消费全额退实付；有净消费按剩余余额 × 实付 ÷ 到账 退；已过期 / 已作废 / 已退卡 / 余额 0 不可退，退卡为终态）；三类动作均记流水</span>
+              <span class="badge core">核心</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 07 员工权限管理 -->
+        <div class="branch" style="--c: var(--c7)">
+          <div class="lv1">
+            <span class="n">07</span>
+            <span class="t">员工权限管理</span>
+            <span class="s">/staff/*</span>
+            <span class="caret">▾</span>
+          </div>
+          <div class="children">
+            <div class="leaf">
+              <span class="lt">员工列表 / 员工维护</span>
+              <span class="ld">账号增删改、角色调整（按系统 / 管理层 / 财务 / 销售 / 物流 / 人事 / 通用分组）、启停用、重置密码</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">隐私信息 / 变更单</span>
+              <span class="ld">身份证号 / 籍贯 / 户籍地址 / 性别 / 出生日期；管理级（管理员 / 总经理）看明文、人事岗看掩码（<code>110105********002X</code>）；人事主管可直接改，人事专员须提交变更单 → 主管审批（UPC-01~06）</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">员工考勤记录</span>
+              <span class="ld">上下班打卡与考勤统计；销售岗只录上班时间，免打下班卡</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">员工请假申请</span>
+              <span class="ld">待审批 → 通过 / 驳回，本人可撤销；专员 → 本部门主管，主管 → 总经理，总经理 → 管理员逐级审批；管理员可审全部；管理级可代提</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">员工加班申请</span>
+              <span class="ld">只能本人提交（主管不代提、不代改）；审批链与请假一致；按小时计、允许跨天</span>
+            </div>
+            <div class="leaf">
+              <span class="lt">角色与层级</span>
+              <span class="ld">三级角色体系：管理级 3 / 主管级 2 / 执行级 1；<b>写权限再按角色编码叠加</b>（销售岗、物流岗、人事岗等具体角色）</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 08 系统设置 -->
+        <div class="branch" style="--c: var(--c8)">
+          <div class="lv1">
+            <span class="n">08</span>
+            <span class="t">系统设置</span>
+            <span class="s">/system/logs</span>
+            <span class="caret">▾</span>
+          </div>
+          <div class="children">
+            <div class="leaf">
+              <span class="lt">操作日志</span>
+              <span class="ld">页面入口已预留；操作日志切面尚未接入，页面显示「功能开发中」</span>
+              <span class="badge plan">占位</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 09 商品维护 -->
+        <div class="branch" style="--c: var(--c3)">
+          <div class="lv1">
+            <span class="n">09</span>
             <span class="t">商品维护</span>
             <span class="s">/product/list</span>
             <span class="caret">▾</span>
@@ -671,10 +864,10 @@
           </div>
         </div>
 
-        <!-- 04 目录维护 -->
+        <!-- 10 目录维护 -->
         <div class="branch" style="--c: var(--c4)">
           <div class="lv1">
-            <span class="n">04</span>
+            <span class="n">10</span>
             <span class="t">目录维护</span>
             <span class="s">/acg/*</span>
             <span class="caret">▾</span>
@@ -682,139 +875,29 @@
           <div class="children">
             <div class="leaf">
               <span class="lt">作品目录及维护</span>
-              <span class="ld">ACG 作品主数据：类型、IP 方、制作社、年份、标签；商品编辑里的「作品来自」就选这里</span>
+              <span class="ld">ACG 作品主数据：类型、IP 方、制作社、年份、标签；商品编辑里的「作品来自」就选这里；热度 / 月销 / 选品分析入口暂未开放（接口与数据保留）</span>
             </div>
             <div class="leaf">
-              <span class="lt">热度与选品分析</span>
-              <span class="ld">90 天热度快照、环比涨跌、潜力分 S/A/B/C、热度×销量四象限</span>
-              <span class="badge plan">页面入口暂未开放</span>
-            </div>
-            <div class="leaf">
-              <span class="lt">厂商目录</span>
+              <span class="lt">厂商目录维护</span>
               <span class="ld">商品的品牌来源，改名后商品侧自动同步</span>
             </div>
             <div class="leaf">
-              <span class="lt">供应商目录</span>
+              <span class="lt">供应商目录维护</span>
               <span class="ld">进货渠道档案：企业合作 / 个人商户 / 电商平台 / 线下门店；敏感字段按权限脱敏，入库单直接选</span>
               <span class="badge core">含脱敏</span>
             </div>
             <div class="leaf">
-              <span class="lt">大客户目录</span>
-              <span class="ld">B 端客户档案</span>
-              <span class="badge plan">占位</span>
+              <span class="lt">大客户目录维护</span>
+              <span class="ld">客户姓名 / 手机号 / 生日 / 常用地址 / 备注；列表手机号打码（保留前 3 后 4）、生日只显示月日与年代（85后 / 90后 / 95后 / 00后），操作栏「查看」弹窗看完整手机号与具体生日 / 岁数；生日临近提示与排序；「购买记录」查看历史订单明细；不做删除、用「停止维护」保留档案；销售订单、拍卖 / 预售、回收、售卡均可关联</span>
+              <span class="badge core">含脱敏</span>
             </div>
           </div>
         </div>
 
-        <!-- 05 物流管理 -->
-        <div class="branch" style="--c: var(--c5)">
-          <div class="lv1">
-            <span class="n">05</span>
-            <span class="t">物流管理</span>
-            <span class="s">/logistics/*</span>
-            <span class="caret">▾</span>
-          </div>
-          <div class="children">
-            <div class="leaf">
-              <span class="lt">物流单列表</span>
-              <span class="ld">一次发货一张单：供应商 / 运单号 / 收发地址 / 手办明细；状态 已创建 → 运输中 → 已到达（可取消，单向不可回退）；重量按商品带盒重量自动合计，查件对全员开放、录单发货限物流岗</span>
-              <span class="badge core">核心</span>
-            </div>
-            <div class="leaf">
-              <span class="lt">物流价格维护</span>
-              <span class="ld">供应商 × 出发地 × 目的地；首重首价、续重续价、时效。改动走审批：提交变更单 → 审批通过才生效</span>
-              <span class="badge core">含审批</span>
-            </div>
-            <div class="leaf">
-              <span class="lt">价格变更单</span>
-              <span class="ld">专员提交 → 主管审批；主管提交 → 管理级审批；管理级提交 → 另一名管理级复核，不可自审</span>
-              <span class="badge core">核心</span>
-            </div>
-            <div class="leaf">
-              <span class="lt">批量保存全国价</span>
-              <span class="ld">一次提交 34 条省市价，同样要走审批，通过后统一生效</span>
-            </div>
-            <div class="leaf">
-              <span class="lt">物流价格查询</span>
-              <span class="ld">输入路线 + 重量，多家快递同台比价，标最低价 / 最快；对全部登录用户开放</span>
-              <span class="badge core">核心</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- 06 订单管理 -->
-        <div class="branch" style="--c: var(--c6)">
-          <div class="lv1">
-            <span class="n">06</span>
-            <span class="t">订单管理</span>
-            <span class="s">/order/list</span>
-            <span class="caret">▾</span>
-          </div>
-          <div class="children">
-            <div class="leaf">
-              <span class="lt">所有订单</span>
-              <span class="ld">预留板块，待接订单主流程与发货</span>
-              <span class="badge plan">占位</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- 07 员工权限管理 -->
-        <div class="branch" style="--c: var(--c7)">
-          <div class="lv1">
-            <span class="n">07</span>
-            <span class="t">员工权限管理</span>
-            <span class="s">/staff/*</span>
-            <span class="caret">▾</span>
-          </div>
-          <div class="children">
-            <div class="leaf">
-              <span class="lt">员工列表 / 维护</span>
-              <span class="ld">账号增删改、角色调整、启停用、重置密码</span>
-            </div>
-            <div class="leaf">
-              <span class="lt">隐私信息 / 变更单</span>
-              <span class="ld">身份证号 / 籍贯 / 户籍地址 / 性别 / 出生日期；管理员看明文、人事岗掩码；专员提交 → 主管审批</span>
-            </div>
-            <div class="leaf">
-              <span class="lt">员工考勤记录</span>
-              <span class="ld">上下班打卡；销售岗只录上班时间，免打下班卡</span>
-            </div>
-            <div class="leaf">
-              <span class="lt">员工请假申请</span>
-              <span class="ld">专员 → 本部门主管 → 总经理 → 管理员逐级审批；管理员可审全部</span>
-            </div>
-            <div class="leaf">
-              <span class="lt">员工加班申请</span>
-              <span class="ld">只能本人提交（主管不代提、不代改）；审批链与请假一致；按小时计、允许跨天</span>
-            </div>
-            <div class="leaf">
-              <span class="lt">三级角色体系</span>
-              <span class="ld">管理级 3 / 主管级 2 / 执行级 1，权限只按层级判断</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- 08 系统设置 -->
-        <div class="branch" style="--c: var(--c8)">
-          <div class="lv1">
-            <span class="n">08</span>
-            <span class="t">系统设置</span>
-            <span class="s">/system/logs</span>
-            <span class="caret">▾</span>
-          </div>
-          <div class="children">
-            <div class="leaf">
-              <span class="lt">操作日志</span>
-              <span class="ld">记录谁在什么时间改了哪条业务数据</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- 09 个人消息 -->
+        <!-- 11 个人消息 -->
         <div class="branch" style="--c: var(--c9)">
           <div class="lv1">
-            <span class="n">09</span>
+            <span class="n">11</span>
             <span class="t">个人消息</span>
             <span class="s">/message/list</span>
             <span class="caret">▾</span>
@@ -822,11 +905,11 @@
           <div class="children">
             <div class="leaf">
               <span class="lt">消息中心</span>
-              <span class="ld">从右上角头像进入，不占左侧菜单；支持已读 / 未读</span>
+              <span class="ld">从右上角头像进入，不占左侧菜单；支持已读 / 未读与全部已读</span>
             </div>
             <div class="leaf">
               <span class="lt">业务事件投递</span>
-              <span class="ld">审批、订单、库存三类事件推送到个人消息</span>
+              <span class="ld">审批、订单、库存三类事件推送到个人消息，未读数同步到顶栏与工作台</span>
             </div>
           </div>
         </div>
@@ -877,7 +960,7 @@
       <p>
         同一款货在不同库位可能有不同进价，列表展示的是加权均价。
         出库时整行出完带走全额，出部分按 <b>成本 × 出库数 ÷ 在库数</b> 结转两位小数；
-        作废按原单金额加回，不用当时的均价重算，避免金额被"抹平"。
+        作废按原单金额加回，不用当时的均价重算，避免金额被“抹平”。
       </p>
     </div>
 
@@ -895,7 +978,7 @@
       <p>
         一张转储单自动生成两条出入库台账，台账侧<strong>只读</strong>并打「转储」标记，
         点标记能跳回原转储单。作废只能从转储页发起，两条台账一起作废、两边库存一起回滚，
-        杜绝"只作废一半"的脏数据。
+        杜绝“只作废一半”的脏数据。
       </p>
     </div>
 
@@ -910,7 +993,7 @@
       </div>
       <p>
         商品只存厂商 ID，品牌名<b>实时取厂商当前名称</b>。
-        厂商目录改一次名，所有关联商品的品牌列同步变化，不会出现"同一家厂商三种写法"。
+        厂商目录改一次名，所有关联商品的品牌列同步变化，不会出现“同一家厂商三种写法”。
       </p>
     </div>
 
@@ -926,9 +1009,8 @@
         <span class="step">最低价</span>
       </div>
       <p>
-        商品档案里的带盒重量就是报价的重量来源。查询时填路线和重量，
+        商品档案里的带盒重量是报价的重量来源；查询页填出发地 / 目的地与重量（快捷 1~20kg），
         系统按首重 / 续重规则逐家算总价，从低到高排序并标出最低价与最快时效。
-        <span class="badge plan">目前需手工填重量</span>
       </p>
     </div>
 
@@ -952,18 +1034,19 @@
     </div>
 
     <div class="link-card" style="--c: var(--c7)">
-      <h3><span class="idx">7</span> 角色 → 可见范围</h3>
+      <h3><span class="idx">7</span> 角色层级 + 角色编码 → 可见范围</h3>
       <div class="flow">
-        <span class="step">角色 level</span>
+        <span class="step">角色 level + 编码</span>
         <span class="arr">→</span>
         <span class="step hi">数据范围</span>
         <span class="arr">→</span>
-        <span class="step">按钮开关</span>
+        <span class="step">按钮开关 / 路由守卫</span>
       </div>
       <p>
-        后端只认层级不认具体角色名：<b>3 级</b>能维护账号、<b>2 级</b>能维护业务数据、<b>1 级</b>只读。
-        请假 / 加班是例外 —— 审批按<b>申请人层级</b>走，数据范围按「本部门」圈定（见联动 14）。
-        后端算好 <code>can*</code> 开关再返回，前端只负责显隐按钮，不会出现"按钮能点但接口 403"。
+        后端以层级为主：<b>3 级</b>管理级维护账号与全部业务、<b>2 级</b>主管级维护业务数据、<b>1 级</b>执行级默认只读；
+        再按角色编码放行日常写权限 —— 销售岗可录销售 / 拍卖 / 预售 / 回收单与售卡售后，
+        物流岗可维护物流单与价格变更，人事岗可看隐私栏。
+        后端算好 <code>can*</code> 开关再返回，前端负责显隐按钮与路由守卫，避免「按钮能点但接口 403」。
       </p>
     </div>
 
@@ -980,7 +1063,7 @@
       </div>
       <p>
         业务动作产生消息，消息的未读数直接进工作台的统计卡和消息面板；
-        个人待办则独立成"今日工作计划"，两者合起来构成每个人的进入系统第一屏。
+        个人待办则独立成“今日工作计划”，两者合起来构成每个人的进入系统第一屏。
       </p>
     </div>
 
@@ -1074,7 +1157,7 @@
       </div>
       <p>
         隐私栏五字段：<b>身份证号 / 籍贯 / 户籍地址 / 性别 / 出生日期</b>。
-        只有管理员看完整身份证号，人事主管与专员只能看掩码（<code>110105********002X</code>），
+        只有管理级（管理员 / 总经理）看完整身份证号，人事主管与专员只能看掩码（<code>110105********002X</code>），
         其余字段对能看的人明文；其他角色整块不下发。
         专员不能直改员工，必须提交变更单 —— <b>提交时档案不动</b>，主管通过才把修改后的字段整份写回，
         驳回 / 撤销都不留痕迹。看不到原号的人填「新身份证号」才覆盖，留空保持原号，
@@ -1104,6 +1187,99 @@
       </p>
     </div>
 
+    <div class="link-card" style="--c: var(--c6)">
+      <h3><span class="idx">15</span> 大客户 → 订单 / 回收 / 售卡</h3>
+      <div class="flow">
+        <span class="step">大客户档案</span>
+        <span class="arr">→</span>
+        <span class="step hi">customer_id</span>
+        <span class="arr">→</span>
+        <span class="step">销售 / 拍卖 / 预售 / 回收 / 售卡</span>
+        <span class="arr">→</span>
+        <span class="step hi">购买记录</span>
+      </div>
+      <p>
+        销售订单、拍卖订单、预售订单、回收单与储值卡售卡单都支持从大客户目录选人并自动回填姓名 / 电话，
+        也允许散客直接手填；大客户<b>不做删除</b>，用「停止维护」保留档案与历史订单；
+        「购买记录」按 <code>customer_id</code> 汇总该客户历史订单与明细（剔除已取消单）。
+        回收单与售卡页还支持在右侧抽屉直接新增大客户并自动关联回填。
+      </p>
+    </div>
+
+    <div class="link-card" style="--c: var(--c10)">
+      <h3><span class="idx">16</span> 二手回收单流程</h3>
+      <div class="flow">
+        <span class="step">建单（待收货）</span>
+        <span class="arr">→</span>
+        <span class="step hi">确认收货（待验货）</span>
+        <span class="arr">→</span>
+        <span class="step">收购（已收购 · 打款）</span>
+        <span class="arr">/</span>
+        <span class="step hi">退回（已退回）</span>
+      </div>
+      <p>
+        待收货阶段可编辑或取消；只有已取消的回收单可删除；已收购 / 已退回为终态不可回退。
+        已收购后可二次上架 / 拍卖，但<b>不在本系统内</b>；查询全员开放，写操作限销售岗或主管级及以上。
+        列表含 5 张 KPI（总数 / 待收货 / 待验货 / 已收购 / 累计打款），支持状态、成色、关键字与建单日期筛选。
+      </p>
+    </div>
+
+    <div class="link-card" style="--c: var(--c11)">
+      <h3><span class="idx">17</span> 储值卡资金闭环</h3>
+      <div class="flow">
+        <span class="step">模板档位</span>
+        <span class="arr">→</span>
+        <span class="step hi">售卡开卡（PC / CD）</span>
+        <span class="arr">→</span>
+        <span class="step">消费 / 退货回退 / 退卡</span>
+        <span class="arr">→</span>
+        <span class="step hi">流水</span>
+      </div>
+      <p>
+        模板定义“充多少送多少”、有效期（固定月数 / 长期有效）与一次延期月数；卡到期时间 = 购买时间 + 有效期。
+        状态按到期与操作推导（生效中 / 已过期 / 长期有效 / 已作废 / 已退卡）。
+        售后按到账面额扣消费、退货把消费补回卡内；退卡时未消费全额退实付，
+        有净消费按「实付 ÷ 到账」折扣退剩余余额（已过期 / 已作废 / 已退卡 / 余额为 0 不可退），退卡为终态。
+        三类动作均记 <code>prepaid_card_flow</code>；已售出的卡按售卡时快照执行，模板有售卡记录只能停用。
+      </p>
+    </div>
+
+    <div class="link-card" style="--c: var(--c6)">
+      <h3><span class="idx">18</span> 拍卖 / 预售：两种新单据</h3>
+      <div class="flow">
+        <span class="step">拍卖：一口价 × 件数</span>
+        <span class="arr">→</span>
+        <span class="step hi">状态同销售订单</span>
+        <span class="arr">→</span>
+        <span class="step">只记交易 · 不扣库存</span>
+      </div>
+      <p>
+        <b>拍卖订单</b>（<code>auction_order</code>，单号 AU + 日期 + 4 位）：拍品可二手（记成色）或全新（不记成色），
+        成交金额 = 一口价 × 件数，只记交易、不扣库存，状态 待发货 → 已发货 → 已完成（可取消）。
+        <b>预售订单</b>（<code>presale_order</code>，单号 PS + 日期 + 4 位）：总额 = 预售价 × 件数，尾款 = 总额 − 定金
+        （定金须 &gt; 0 且 &lt; 总额），状态 待付定金 → 已付定金 → 待付尾款 → 已完成（可取消并记原因）；
+        <b>交期不定、不受时效影响</b>，不设有效期、无自动取消。两者查询全员开放，写操作限销售岗或主管级及以上。
+      </p>
+    </div>
+
+    <div class="link-card" style="--c: var(--c1)">
+      <h3><span class="idx">19</span> 数据概览实时聚合</h3>
+      <div class="flow">
+        <span class="step">MySQL 现有表</span>
+        <span class="arr">→</span>
+        <span class="step hi">dashboard/overview</span>
+        <span class="arr">→</span>
+        <span class="step">4 指标 + 6 运营速览</span>
+        <span class="arr">→</span>
+        <span class="step hi">趋势 / 分布 / 最新两表</span>
+      </div>
+      <p>
+        单个接口 <code>DSH-01</code> 一次返回全部区块：在库件数 / 款数 / 成本、今日入库、待发货、本月销售额（排除已取消单）；
+        出入库趋势按已完成入库单连续补 0（排除转储）；库存分布按品牌 / 仓库；最新入库与最新销售订单各 6 条。
+        仅管理员、总经理、销售主管可见，其他角色首页仍是工作台。
+      </p>
+    </div>
+
   </div>
 
   <!-- ==================== 角色与数据范围 ==================== -->
@@ -1125,22 +1301,27 @@
         <tr>
           <td><span class="dot" style="background: var(--c7)"></span><b>管理级（3）</b></td>
           <td class="muted">管理员、总经理</td>
-          <td>全部业务；维护员工账号、角色、密码、启停用；<b>唯一能看身份证明文的层级</b>；<b>可审批任意部门的请假 / 加班（超级审批人）</b></td>
+          <td>全部业务；维护员工账号、角色、密码、启停用；<b>唯一能看身份证明文的层级</b>；<b>可审批任意部门的请假 / 加班（超级审批人）</b>；可查看数据概览；可维护物流单与物流价格</td>
         </tr>
         <tr>
           <td><span class="dot" style="background: var(--c1)"></span><b>主管级（2）</b></td>
           <td class="muted">财务 / 销售 / 物流 / 人事主管</td>
-          <td>维护业务数据：商品、仓库、货架、出入库、转储、<b>物流单</b>、作品、厂商与供应商；<b>供应商目录看明文</b>；物流价格按角色编码判断（<b>只有物流主管能进，其他部门主管看不到</b>）；<b>可审批本部门下属的请假 / 加班</b></td>
+          <td>默认可维护业务数据：商品、仓库 / 货架、出入库、转储、<b>物流单</b>、作品、厂商、供应商、大客户、销售 / 拍卖 / 预售订单、回收单、储值卡模板与售后；<b>供应商目录看明文</b>；物流价格维护页只对物流专员 / 物流主管 / 管理员 / 总经理开放；<b>可审批本部门下属的请假 / 加班</b>；数据概览只对管理员 / 总经理 / 销售主管开放</td>
         </tr>
         <tr>
           <td><span class="dot" style="background: var(--c2)"></span><b>执行级（1）</b></td>
           <td class="muted">各部门专员</td>
-          <td>只读业务数据；可提交自己的请假、加班、打卡与待办；<b>请假 / 加班只看自己提交的单</b>（人事岗可看全部）；<b>可录供应商渠道（责任人只能写自己）</b>，别人的渠道只看得到打码值；<b>物流专员可提交价格变更单</b>，但不能审批；<b>物流专员可录物流单并发货</b></td>
+          <td>默认只读业务数据；可提交自己的请假、加班、打卡与待办；<b>请假 / 加班只看自己提交的单</b>（人事岗可看全部）；<b>销售专员可录销售 / 拍卖 / 预售 / 回收单与售卡售后</b>；<b>物流专员可提交价格变更单、录物流单并发货</b>，不能审批；<b>可录供应商渠道（责任人只能写自己）</b>，别人的渠道只看得到打码值</td>
+        </tr>
+        <tr>
+          <td><span class="dot" style="background: var(--c6)"></span><b>销售 / 物流岗</b><span class="badge plan">特例</span></td>
+          <td class="muted">销售专员 / 销售主管、物流专员 / 物流主管</td>
+          <td>不只看层级，按<b>角色编码</b>放行日常写权限：销售岗 = 销售订单 / 拍卖 / 预售 / 回收 / 售卡与售后；物流岗 = 物流单录单发货 + 物流价格变更；对应的查询列表对全员开放</td>
         </tr>
         <tr>
           <td><span class="dot" style="background: var(--c4)"></span><b>人事岗</b><span class="badge plan">特例</span></td>
           <td class="muted">人事主管 / 人事专员</td>
-          <td>可看员工隐私栏，但身份证号<b>只显示掩码</b>；<b>人事主管可直接改员工档案并审批变更单</b>，人事专员只能提交变更单、不能直改；请假审批已收紧到管理级</td>
+          <td>可看员工隐私栏，但身份证号<b>只显示掩码</b>；<b>人事主管可直接改员工档案并审批变更单</b>，人事专员只能提交变更单、不能直改；请假 / 加班数据范围人事岗可看全部</td>
         </tr>
         <tr>
           <td><span class="dot" style="background: var(--c5)"></span><b>物流价格审批</b><span class="badge plan">特例</span></td>
@@ -1157,8 +1338,9 @@
   </div>
 
   <div class="foot">
-    说明：数据概览页当前使用前端静态样例数据；订单管理、大客户目录为占位页，尚未接入后端。
-    转储与出入库共用同一张单据表，通过方向字段区分，因此台账是一条完整时间线。<br />
+    说明：数据概览已接入数据库实时聚合（仅管理员 / 总经理 / 销售主管可见）；订单管理（常规销售 / 拍卖 / 预售）、回收系统、储值卡充值、大客户目录均已接入后端；
+    操作日志页为占位（功能开发中，日志切面尚未接入）；作品热度与选品分析入口暂未开放（接口与数据保留）。<br />
+    系统目前仅启用开发环境 dev（test / prod 已暂时关闭，配置与库保留）；接口契约版本 v2.30（214 个接口），与《项目技术详情》保持一致。<br />
     本页为单文件 HTML，可直接用浏览器「打印 → 另存为 PDF」留存；点击一级板块可折叠子项，便于逐块讲解。
   </div>
 

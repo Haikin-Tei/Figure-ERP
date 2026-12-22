@@ -1,8 +1,8 @@
 # 接口契约（API Contract）
 
 > 适用代码：`server/`（Spring Boot 4.1.2 + MyBatis-Plus）
-> 文档版本：**v2.16**
-> 最后更新：2026-11-28
+> 文档版本：**v2.30**
+> 最后更新：2026-12-22
 > 在线调试：`http://localhost:8080/swagger-ui.html`（字段中文说明与本文一致，本文额外记录了权限、错误码与业务规则）
 
 本文档是前后端之间的**唯一约定来源**。前端按本文对接，后端按本文实现；两者不一致时，以本文为准并立即修正代码或文档。
@@ -15,7 +15,7 @@
 
 1. §2 接口总览表（增 / 删 / 改行）
 2. §3~§11 对应接口详情（共享结构、入参、出参、权限、错误码、示例）
-3. §14 变更记录（新增一行，并把顶部「文档版本 / 最后更新」一起改掉）
+3. §20 变更记录（新增一行，并把顶部「文档版本 / 最后更新」一起改掉）
 
 触发条件（命中任意一条就要改文档）：
 
@@ -48,7 +48,7 @@
 | 鉴权方式 | 请求头 `Authorization: Bearer {token}`，token 由 `AUTH-01` 登录返回 |
 | 令牌有效期 | 28800 秒（8 小时），过期需重新登录 |
 | 免登录白名单 | `POST /api/auth/login`、`GET /api/system/health`、`GET /api/system/db`，其余接口一律需要令牌 |
-| 跨域 | 允许来源 `http://localhost:5173`、`http://127.0.0.1:5173` |
+| 跨域 | 允许来源按**模式**匹配（`app.cors.allowed-origin-patterns`），端口不锁定：`http://localhost:*`、`http://127.0.0.1:*`、`http://192.168.*:*`、`http://10.*:*`、`http://172.*:*`。Origin 不匹配时 Spring 直接返回 HTTP 403 `Invalid CORS request`（注意：同源 POST 浏览器也会带 `Origin`，用局域网 IP 打开前端同样会命中，所以开发期按网段放行；5173 被占用时 Vite 顺延端口也不会再 403） |
 
 未带令牌 / 令牌过期 / 令牌非法时，**HTTP 状态码仍为 200**，响应体 `code = 401`，`message` 分别为「请先登录」「登录已过期，请重新登录」「登录凭证无效，请重新登录」。
 
@@ -212,7 +212,7 @@
 
 ## 2. 接口总览
 
-共 **149** 个接口。「权限」列中「登录用户」= 任意已登录账号。
+共 **214** 个接口。「权限」列中「登录用户」= 任意已登录账号。
 
 | ID | 模块 | 方法 | 路径 | 名称 | 权限 | 入参 | 出参 |
 |---|---|---|---|---|---|---|---|
@@ -365,6 +365,71 @@
 | TODO-06 | 待办 | PUT | `/api/todo/{id}` | 编辑待办 | 登录用户 | `id` + `TodoSaveRequest` | — |
 | TODO-07 | 待办 | PUT | `/api/todo/{id}/status` | 勾选 / 取消完成 | 登录用户 | `id` + `status` | — |
 | TODO-08 | 待办 | DELETE | `/api/todo/{id}` | 删除待办 | 登录用户 | `id` | — |
+| ORD-01 | 订单 | GET | `/api/orders/page` | 分页查询订单 | 登录用户 | `SalesOrderQuery` | `PageResult<SalesOrderVO>` |
+| ORD-02 | 订单 | GET | `/api/orders/summary` | 订单统计 | 登录用户 | — | `SalesOrderSummaryVO` |
+| ORD-03 | 订单 | GET | `/api/orders/dicts` | 渠道 / 状态字典 | 登录用户 | — | `Map` |
+| ORD-04 | 订单 | GET | `/api/orders/{id}` | 订单详情（含明细） | 登录用户 | `id` | `SalesOrderVO` |
+| ORD-05 | 订单 | POST | `/api/orders` | 新增订单 | 销售岗 / 主管级及以上 | `SalesOrderSaveRequest` | `Long` |
+| ORD-06 | 订单 | PUT | `/api/orders/{id}` | 编辑订单 | 销售岗 / 主管级及以上 | `id` + `SalesOrderSaveRequest` | — |
+| ORD-07 | 订单 | PUT | `/api/orders/{id}/status` | 订单状态流转 | 销售岗 / 主管级及以上 | `id` + `SalesOrderStatusRequest` | — |
+| ORD-08 | 订单 | DELETE | `/api/orders/{id}` | 删除订单 | 销售岗 / 主管级及以上 | `id` | — |
+| ORD-09 | 订单 | GET | `/api/orders/purchase-history/{customerId}` | 大客户购买记录 | 登录用户 | `customerId` | `CustomerPurchaseHistoryVO` |
+| CUS-01 | 大客户 | GET | `/api/customer/page` | 分页查询大客户 | 登录用户 | `KeyCustomerQuery` | `PageResult<KeyCustomerVO>` |
+| CUS-02 | 大客户 | GET | `/api/customer/summary` | 大客户统计 | 登录用户 | — | `KeyCustomerSummaryVO` |
+| CUS-03 | 大客户 | GET | `/api/customer/dicts` | 维护状态字典 | 登录用户 | — | `Map` |
+| CUS-04 | 大客户 | GET | `/api/customer/options` | 大客户下拉选项 | 登录用户 | `keyword` | `List<KeyCustomerOptionVO>` |
+| CUS-05 | 大客户 | GET | `/api/customer/{id}` | 大客户详情 | 登录用户 | `id` | `KeyCustomerVO` |
+| CUS-06 | 大客户 | POST | `/api/customer` | 新增大客户 | 销售岗 / 主管级及以上 | `KeyCustomerSaveRequest` | `Long` |
+| CUS-07 | 大客户 | PUT | `/api/customer/{id}` | 编辑大客户 | 销售岗 / 主管级及以上 | `id` + `KeyCustomerSaveRequest` | — |
+| CUS-08 | 大客户 | PUT | `/api/customer/{id}/status` | 停止 / 恢复维护 | 主管级及以上 | `id` + `status` | — |
+| REC-01 | 回收 | GET | `/api/recycle/page` | 分页查询回收单 | 登录用户 | `RecycleOrderQuery` | `PageResult<RecycleOrderVO>` |
+| REC-02 | 回收 | GET | `/api/recycle/summary` | 回收单统计 | 登录用户 | — | `RecycleSummaryVO` |
+| REC-03 | 回收 | GET | `/api/recycle/dicts` | 回收单字典 | 登录用户 | — | `Map` |
+| REC-04 | 回收 | GET | `/api/recycle/{id}` | 回收单详情 | 登录用户 | `id` | `RecycleOrderVO` |
+| REC-05 | 回收 | POST | `/api/recycle` | 新增回收单 | 销售岗 / 主管级及以上 | `RecycleOrderSaveRequest` | `Long` |
+| REC-06 | 回收 | PUT | `/api/recycle/{id}` | 编辑回收单 | 销售岗 / 主管级及以上 | `id` + `RecycleOrderSaveRequest` | — |
+| REC-07 | 回收 | PUT | `/api/recycle/{id}/status` | 回收单状态流转 | 销售岗 / 主管级及以上 | `id` + `RecycleOrderStatusRequest` | — |
+| REC-08 | 回收 | DELETE | `/api/recycle/{id}` | 删除回收单 | 销售岗 / 主管级及以上 | `id` | — |
+| PRE-01 | 储值卡充值 | GET | `/api/prepaid/template/page` | 分页查询储值卡模板 | 登录用户 | `PrepaidTemplateQuery` | `PageResult<PrepaidTemplateVO>` |
+| PRE-02 | 储值卡充值 | GET | `/api/prepaid/template/summary` | 储值卡模板统计 | 登录用户 | — | `PrepaidTemplateSummaryVO` |
+| PRE-03 | 储值卡充值 | GET | `/api/prepaid/template/options` | 储值卡模板下拉选项 | 登录用户 | `includeDisabled`（可选） | `List<PrepaidTemplateOptionVO>` |
+| PRE-04 | 储值卡充值 | GET | `/api/prepaid/template/{id}` | 储值卡模板详情 | 登录用户 | `id` | `PrepaidTemplateVO` |
+| PRE-05 | 储值卡充值 | POST | `/api/prepaid/template` | 新增储值卡模板 | 主管级及以上 | `PrepaidTemplateSaveRequest` | `Long` |
+| PRE-06 | 储值卡充值 | PUT | `/api/prepaid/template/{id}` | 编辑储值卡模板 | 主管级及以上 | `id` + `PrepaidTemplateSaveRequest` | — |
+| PRE-07 | 储值卡充值 | PUT | `/api/prepaid/template/{id}/status` | 启用 / 停用储值卡模板 | 主管级及以上 | `id` + `PrepaidTemplateStatusRequest` | — |
+| PRE-08 | 储值卡充值 | DELETE | `/api/prepaid/template/{id}` | 删除储值卡模板 | 主管级及以上 | `id` | — |
+| PPO-01 | 储值卡充值 | GET | `/api/prepaid/order/page` | 分页查询售卡订单 | 登录用户 | `PrepaidOrderQuery` | `PageResult<PrepaidOrderVO>` |
+| PPO-02 | 储值卡充值 | GET | `/api/prepaid/order/summary` | 售卡订单统计 | 登录用户 | — | `PrepaidOrderSummaryVO` |
+| PPO-03 | 储值卡充值 | GET | `/api/prepaid/order/dicts` | 售卡订单字典 | 登录用户 | — | `Map` |
+| PPO-04 | 储值卡充值 | GET | `/api/prepaid/order/{id}` | 售卡订单详情 | 登录用户 | `id` | `PrepaidOrderVO` |
+| PPO-05 | 储值卡充值 | POST | `/api/prepaid/order` | 客户购买储值卡（建售卡订单） | 销售岗 / 主管级及以上 | `PrepaidOrderCreateRequest` | `Long` |
+| PPO-06 | 储值卡充值 | PUT | `/api/prepaid/order/{id}/extend` | 申请延期（每卡限一次） | 销售岗 / 主管级及以上 | `id` | — |
+| PPO-07 | 储值卡充值 | PUT | `/api/prepaid/order/{id}/cancel` | 作废储值卡 | 销售岗 / 主管级及以上 | `id` + `PrepaidOrderCancelRequest`（可选） | — |
+| PPO-08 | 储值卡充值 | DELETE | `/api/prepaid/order/{id}` | 删除售卡订单 | 销售岗 / 主管级及以上 | `id` | — |
+| PPA-01 | 储值卡充值 | GET | `/api/prepaid/aftersale/page` | 分页查询储值卡售后列表 | 登录用户 | `PrepaidAfterSaleQuery` | `PageResult<PrepaidOrderVO>` |
+| PPA-02 | 储值卡充值 | GET | `/api/prepaid/aftersale/summary` | 储值卡售后统计 | 登录用户 | — | `PrepaidAfterSaleSummaryVO` |
+| PPA-03 | 储值卡充值 | GET | `/api/prepaid/aftersale/{id}/refund-preview` | 退卡试算 | 登录用户 | `id` | `PrepaidRefundPreviewVO` |
+| PPA-04 | 储值卡充值 | GET | `/api/prepaid/aftersale/{id}/flows` | 储值卡售后流水 | 登录用户 | `id` | `List<PrepaidCardFlowVO>` |
+| PPA-05 | 储值卡充值 | POST | `/api/prepaid/aftersale/{id}/consume` | 登记消费扣款 | 销售岗 / 主管级及以上 | `id` + `PrepaidFlowRequest` | — |
+| PPA-06 | 储值卡充值 | POST | `/api/prepaid/aftersale/{id}/rollback` | 登记退货回退 | 销售岗 / 主管级及以上 | `id` + `PrepaidFlowRequest` | — |
+| PPA-07 | 储值卡充值 | POST | `/api/prepaid/aftersale/{id}/refund` | 办理退卡结算 | 销售岗 / 主管级及以上 | `id` + `PrepaidRefundRequest`（可选） | — |
+| DSH-01 | 数据概览 | GET | `/api/dashboard/overview` | 数据概览总览 | 管理员 / 总经理 / 销售主管 | `days`（可选，默认 30） | `DashboardOverviewVO` |
+| AUC-01 | 拍卖订单 | GET | `/api/auction-orders/page` | 分页查询拍卖订单 | 登录用户 | `AuctionOrderQuery` | `PageResult<AuctionOrderVO>` |
+| AUC-02 | 拍卖订单 | GET | `/api/auction-orders/summary` | 拍卖订单统计 | 登录用户 | — | `AuctionSummaryVO` |
+| AUC-03 | 拍卖订单 | GET | `/api/auction-orders/dicts` | 拍卖订单字典 | 登录用户 | — | `Map` |
+| AUC-04 | 拍卖订单 | GET | `/api/auction-orders/{id}` | 拍卖订单详情 | 登录用户 | `id` | `AuctionOrderVO` |
+| AUC-05 | 拍卖订单 | POST | `/api/auction-orders` | 新增拍卖订单 | 销售岗 / 主管级及以上 | `AuctionOrderSaveRequest` | `Long` |
+| AUC-06 | 拍卖订单 | PUT | `/api/auction-orders/{id}` | 编辑拍卖订单 | 销售岗 / 主管级及以上 | `id` + `AuctionOrderSaveRequest` | — |
+| AUC-07 | 拍卖订单 | PUT | `/api/auction-orders/{id}/status` | 拍卖订单状态流转 | 销售岗 / 主管级及以上 | `id` + `AuctionOrderStatusRequest` | — |
+| AUC-08 | 拍卖订单 | DELETE | `/api/auction-orders/{id}` | 删除拍卖订单 | 销售岗 / 主管级及以上 | `id` | — |
+| PRS-01 | 预售订单 | GET | `/api/presale-orders/page` | 分页查询预售订单 | 登录用户 | `PresaleOrderQuery` | `PageResult<PresaleOrderVO>` |
+| PRS-02 | 预售订单 | GET | `/api/presale-orders/summary` | 预售订单统计 | 登录用户 | — | `PresaleSummaryVO` |
+| PRS-03 | 预售订单 | GET | `/api/presale-orders/dicts` | 预售订单字典 | 登录用户 | — | `Map` |
+| PRS-04 | 预售订单 | GET | `/api/presale-orders/{id}` | 预售订单详情 | 登录用户 | `id` | `PresaleOrderVO` |
+| PRS-05 | 预售订单 | POST | `/api/presale-orders` | 新增预售订单 | 销售岗 / 主管级及以上 | `PresaleOrderSaveRequest` | `Long` |
+| PRS-06 | 预售订单 | PUT | `/api/presale-orders/{id}` | 编辑预售订单 | 销售岗 / 主管级及以上 | `id` + `PresaleOrderSaveRequest` | — |
+| PRS-07 | 预售订单 | PUT | `/api/presale-orders/{id}/status` | 预售订单状态流转 | 销售岗 / 主管级及以上 | `id` + `PresaleOrderStatusRequest` | — |
+| PRS-08 | 预售订单 | DELETE | `/api/presale-orders/{id}` | 删除预售订单 | 销售岗 / 主管级及以上 | `id` | — |
 
 ---
 
@@ -744,6 +809,7 @@
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | status | String | 固定 `UP` |
+| env | String | 运行环境标识：`dev` 开发 / `test` 测试 / `prod` 生产（取自 `application.yml` 的 `app.env`，由部署脚本的 `APP_ENV` 注入）；前端顶栏「运行环境」面板据此显示环境名 |
 | app | String | 应用名 `figure-erp-server` |
 | version | String | 应用版本（取自 `pom.xml`） |
 | javaVersion | String | 运行时 JVM 版本 |
@@ -755,6 +821,7 @@
   "message": "操作成功",
   "data": {
     "status": "UP",
+    "env": "dev",
     "app": "figure-erp-server",
     "version": "0.0.1-SNAPSHOT",
     "javaVersion": "24.0.1",
@@ -3329,6 +3396,7 @@ GET /api/shelf/page?page=1&size=10&keyword=01区&warehouseId=1
 | avgCost | BigDecimal | 均价 = 金额 / 件数，仅供展示 |
 | locationCount | Integer | 分布在几个库位 |
 | lastInboundTime | LocalDateTime | 最近一次入库时间 |
+| inStockDays | Integer | **在库时间（天）** = 今天 − 最近入库日期（自然日差，最小 0）；`lastInboundTime` 为空时为 `null`（前端显示「—」）。用于识别周转慢的货 |
 
 **`StockLocationVO`（库位明细）**
 
@@ -3341,6 +3409,7 @@ GET /api/shelf/page?page=1&size=10&keyword=01区&warehouseId=1
 | avgCost | BigDecimal | 该库位均价 |
 | amount | BigDecimal | 该库位库存金额 |
 | lastInboundTime | LocalDateTime | 该库位最近入库时间 |
+| inStockDays | Integer | 该库位在库时间（天），口径同上；入库时间为空时为 `null` |
 
 **`StockSummaryVO`**：`skuCount`（在库款式数）/ `totalQuantity`（在库总件数）/ `totalAmount`（库存总金额）/ `warehouseCount`（涉及仓库数）/ `locationCount`（占用库位数）。
 
@@ -3356,13 +3425,14 @@ GET /api/shelf/page?page=1&size=10&keyword=01区&warehouseId=1
 | size | Integer | 否 | 10 | 每页条数，上限 200 |
 | keyword | String | 否 | — | 模糊匹配手办名称 / 货号 / 品牌 |
 | warehouseId | Long | 否 | — | 只看某个仓库的库存 |
-| sortBy | String | 否 | QUANTITY | `QUANTITY` 件数降序 / `AMOUNT` 金额降序 / `RECENT` 最近入库优先 / `NAME` 名称升序 |
+| sortBy | String | 否 | QUANTITY | `QUANTITY` 件数降序 / `AMOUNT` 金额降序 / `RECENT` 最近入库优先 / `OLDEST` 在库最久优先（`lastInboundTime` 升序，无入库时间排最后）/ `NAME` 名称升序 |
 
 **规则**
 
 - 只统计 `quantity > 0` 的库存行；按 `product_id` 聚合（`SUM(quantity)` / `SUM(total_cost)` / `COUNT(*)` 作为库位数）。
 - 排序与分页在服务端内存里完成：聚合行的排序键是聚合后的别名，统一放 Java 里处理，避免 SQL 别名与关联商品字段混用。
 - 商品还在时名称 / 货号 / 品牌 / 图片以**商品档案的当前值**为准（厂商改名后自动同步）；商品已被逻辑删除时退回入库快照，并置 `productDeleted=true`。
+- `inStockDays`（在库时间，天）由后端按「今天 − 最近入库日期」直接算好下发，只按日期相减、不看时分秒；同款多库位时取聚合后的 `lastInboundTime`（`MAX(last_inbound_time)`）作基数；入库时间缺失返回 `null`，异常的未来时间按 0 天处理。前端据此展示「N 天」并按 30 天 / 90 天着色（不改库表、无定时任务）。
 
 **出参**：`Result<PageResult<StockVO>>`
 
@@ -3378,7 +3448,7 @@ GET /api/shelf/page?page=1&size=10&keyword=01区&warehouseId=1
 
 `GET /api/stock/{productId}/locations` · 登录用户 · `StockController#locations`
 
-**规则**：返回该手办在各仓库 / 货架上的库存行，按仓库 ID、货架 ID 升序；数量为 0 的行不返回；手办没有任何库存时返回空数组（不报 404）。
+**规则**：返回该手办在各仓库 / 货架上的库存行，按仓库 ID、货架 ID 升序；数量为 0 的行不返回；手办没有任何库存时返回空数组（不报 404）。每行同样带 `inStockDays`（该库位口径：今天 − 该行 `lastInboundTime` 日期）。
 
 **出参**：`Result<StockLocationVO[]>`
 
@@ -3629,9 +3699,9 @@ GET /api/shelf/page?page=1&size=10&keyword=01区&warehouseId=1
 
 ---
 
-## 10. 目录维护接口（作品目录 / 厂商目录 / 供应商目录）
+## 10. 目录维护接口（作品目录 / 厂商目录 / 供应商目录 / 大客户目录）
 
-> 页面入口：左侧菜单 → **目录维护**，下含「作品目录及维护」（§10.1~§10.5 + ACG-01~ACG-12）、「厂商目录维护」（§10.6~§10.8 + MFG-01~MFG-10）与「供应商目录维护」（§10.9~§10.11 + SUP-01~SUP-09）。大客户仍是占位页，暂未接入接口。
+> 页面入口：左侧菜单 → **目录维护**，下含「作品目录及维护」（§10.1~§10.5 + ACG-01~ACG-12）、「厂商目录维护」（§10.6~§10.8 + MFG-01~MFG-10）、「供应商目录维护」（§10.9~§10.11 + SUP-01~SUP-09）与「大客户目录维护」（§10.12~§10.15 + CUS-01~CUS-08）。
 
 ACG 作品是**主数据**：一方面给商品、订单等业务表提供「作品」下拉选项（ACG-10），另一方面通过热度快照回答「哪些作品现在火、哪些更可能卖得好」（ACG-09）。
 
@@ -4293,6 +4363,172 @@ ACG 作品是**主数据**：一方面给商品、订单等业务表提供「作
 | 403 | 没有权限修改供应商状态，请联系管理员或主管 | 执行级账号 |
 | 1001 | 供应商不存在或已被删除 | id 无效 |
 | 1003 | 状态值只能是 0 或 1 | status 非法 |
+
+### 10.12 大客户数据模型
+
+| 表 | 作用 | 关键约束 |
+|---|---|---|
+| `key_customer` | 大客户档案，一位客户一行 | `name` 必填且未删除记录内唯一；`phone` 未删除记录内不可与他人重复（Service 校验，不建唯一索引）；`birthday` 可空且**不得为未来日期**；`status` 1 维护中 / 0 停止维护 |
+| `sales_order.customer_id` | 订单指向客户档案 | 可空（散客不挂档案）；仅 `Order → Customer` 单向依赖，客户模块不反向注入订单 Service |
+
+字段清单
+
+| 列 | 类型 | 说明 |
+|---|---|---|
+| `name` | varchar(80) | 客户姓名 / 称呼 |
+| `phone` | varchar(30) | 手机号，生日祝福与历史订单匹配用 |
+| `birthday` | date | 生日**含年份**，既算「还有几天」也算年龄 |
+| `province` / `city` / `district` | varchar(50) | 省 / 市 / 区县，拆三段存 |
+| `address` | varchar(200) | 常用收货地址（街道 / 门牌） |
+| `remark` | varchar(500) | 偏好、送礼习惯等 |
+| `status` | tinyint | 1 维护中 / 0 停止维护 |
+
+**为什么不做删除接口**：客户一旦成过交，`sales_order.customer_id` 就指向这条档案，物理 / 逻辑删除都会让「这位客户买过什么」变成孤儿数据。用 `status=0 停止维护` 表达「不再维护」：档案与历史单都保留，只是退出生日提醒与录单下拉。这也是本模块**没有 CUS-09 delete** 的原因。
+
+**为什么生日存完整日期而不是「月-日」**：只存月-日能发祝福，但永远算不出年龄，送礼档位（学生党 / 上班族 / 老客答谢）就没依据；而列表只显示 `MM-dd` 与年代称呼 `generationText`（按出生年份每 5 年一档：1985~1989 → `85后`、1990~1994 → `90后`、1995~1999 → `95后`、2000~2004 → `00后`、2005~2009 → `05后` …），不露年份与具体岁数；完整生日与 `age` 只在 CUS-05 详情（前端「查看」弹窗）展示。
+
+**为什么 `customer_id` 而不是靠姓名 / 电话匹配**：订单上的 `customer_name` 是下单当时的昵称快照（可能一人多名），手机号也可能换。用 id 关联才不会因为客户改个昵称就断链。历史数据回填由 `KeyCustomerDataInitializer`（`@Order(70)`）按手机号补一次，且只补 `customer_id IS NULL` 的行，**绝不覆盖已有归属、也不改订单上的姓名快照**。
+
+**为什么 `name` / `phone` 不建物理唯一索引**：本表逻辑删除，被删记录会长期占用索引导致无法重建同名 / 同号客户；唯一性由 Service 在「未删除记录」内校验（同 `supplier` / `manufacturer`）。
+
+**为什么列表脱敏、详情可见**：客户资料是全公司共用的经营信息（客服查电话、物流查地址），查询仍对所有登录用户开放；但列表一屏多行、容易被顺手截图或旁人扫到，所以 CUS-01 分页接口**不下发明文手机号、完整生日与具体年龄**（`phone / birthday / age` 三个字段不回传），只给脱敏后的 `phoneMasked`（保留前 3 后 4，如 `138****8001`；带空格 / 短横线 / `+86` 前缀先规整再打码）、`birthdayText`（MM-dd）与 `generationText`（年代称呼）。需要联系客户或看具体生日 / 年龄时，在列表点「查看」调 CUS-05 详情，才返回完整手机号、完整生日与 `age`。写操作仍按角色收紧。
+
+**初始数据**：`app.init-key-customer.enabled`（默认 true）在 `key_customer` 为空时写入 7 条演示客户（含 1 条停止维护、1 条未填生日），生日按「今天 + N 天」生成，因此任何一天首次启动都能看到临近提醒。
+
+### 10.13 查询参数 `KeyCustomerQuery`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| page / size | Integer | 否 | 默认 1 / 10，size ≤ 100 |
+| keyword | String | 否 | 姓名 / 手机号 / 备注 模糊 |
+| status | Integer | 否 | 1 维护中 / 0 停止维护 |
+| birthMonth | Integer | 否 | 生日月份 1~12，用于筛「本月过生日的客户」 |
+| sortBy | String | 否 | `createDesc`（默认）/ `birthdayAsc` / `nameAsc` |
+
+> `birthdayAsc` 排的是**「谁的生日先到」**，不是按月份：今天 12-10 时，1 月 17 日生的只剩 38 天，而 12 月 13 日生的只剩 3 天，单纯 `ORDER BY MONTH()` 会把 1 月排到最前，正好反了。实现用「今年还没到（含今天）的分一组排前、今年已过的分一组排后，组内按 月→日 升序」，跨年自然正确，且不需要做日期加法。未填生日者固定沉底。
+
+### 10.14 保存参数 `KeyCustomerSaveRequest`
+
+| 字段 | 类型 | 必填 | 约束 |
+|---|---|---|---|
+| name | String | **是** | ≤ 80；未删除记录内唯一，重名返回 1002 |
+| phone | String | 否 | ≤ 30；`^[0-9+\-\s]{6,30}$`；与其它客户重复返回 1002（提示占用者姓名） |
+| birthday | LocalDate | 否 | `yyyy-MM-dd`；**不得晚于今天**，否则 1003 |
+| province / city / district | String | 否 | 各 ≤ 50 |
+| address | String | 否 | ≤ 200 |
+| remark | String | 否 | ≤ 500 |
+| status | Integer | 否 | 1 / 0；**新增不传默认 1，编辑不传保持原值** |
+
+> 只有姓名必填：大客户常常先加微信、后补资料，卡「手机号必填」会让人干脆不录。编辑传空字符串 / `null` 表示**清空**该字段（`FieldStrategy.ALWAYS` + `LambdaUpdateWrapper.set()` 显式写列）。
+
+### 10.15 大客户接口
+
+#### CUS-01 分页查询大客户
+
+`GET /api/customer/page` · 登录用户 · `KeyCustomerController#page`
+
+**入参**：`KeyCustomerQuery`（§10.13）
+
+**出参**：`Result<PageResult<KeyCustomerVO>>`
+
+`KeyCustomerVO` 关键字段：
+
+| 字段 | 说明 |
+|---|---|
+| phone | **分页接口不下发**（不下发明文手机号），完整号码只在 CUS-05 详情返回 |
+| phoneMasked | 打码手机号，如 `138****8001`（保留前 3 后 4；未填手机号为 `null`） |
+| birthday | **分页接口不下发**完整生日（含年份），只在 CUS-05 详情返回 |
+| birthdayText | `08-12`，只显月日不显年份 |
+| generationText | 年代称呼，如 `85后 / 90后 / 95后 / 00后`（按出生年份每 5 年一档），列表展示用；未填生日为 `null` |
+| age | **分页接口不下发**具体岁数，只在 CUS-05 详情返回（弹窗中展示） |
+| daysToBirthday | 距下一次生日天数，**0 = 今天** |
+| birthdaySoon | 是否 7 天内（含今天）过生日，前端据此标红 |
+| fullAddress | 省市区 + 详细地址，直辖市自动去重 |
+| orderCount / orderAmount | 有效成交笔数 / 累计实付，**剔除已取消（X）与已删除订单** |
+| lastOrderTime / firstOrderTime | 最近 / 首次成交时间 |
+| canEdit / canStop | 后端算好的操作权，前端照着渲染按钮 |
+
+> 一页的成交汇总用**一条 GROUP BY** 批量取回（`KeyCustomerMapper#selectOrderStats`），不对客户逐行查订单。
+
+#### CUS-02 大客户统计
+
+`GET /api/customer/summary` · 登录用户 · `KeyCustomerController#summary`
+
+**出参**：`Result<KeyCustomerSummaryVO>` — `{ total, maintaining, stopped, birthdayThisMonth, withOrders }`
+
+> `birthdayThisMonth` 只算**维护中**的客户（已停止维护的人不该再占礼品预算）；`withOrders` 为有有效成交的客户数，与 `total` 的差值即「建了档案还没下过单」。
+
+#### CUS-03 维护状态字典
+
+`GET /api/customer/dicts` · 登录用户
+
+**出参**：`Result<Map>` — `{ statuses: { "1": "维护中", "0": "停止维护" } }`
+
+#### CUS-04 大客户下拉选项
+
+`GET /api/customer/options?keyword=` · 登录用户 · 录销售订单时选客户
+
+**出参**：`Result<List<KeyCustomerOptionVO>>` — `[{ id, name, phone }]`
+
+> 只返回 `status=1 维护中` 的客户，最多 200 条。停止维护的人不该再产生新单，历史单仍可用 id 回查。
+
+#### CUS-05 大客户详情
+
+`GET /api/customer/{id}` · 登录用户
+
+**出参**：`Result<KeyCustomerVO>`（同 CUS-01 单行结构，但 `phone` 为**完整手机号**、`birthday` 为完整日期、`age` 为具体岁数——这三个字段列表接口不下发，只在这里返回；`phoneMasked` / `birthdayText` / `generationText` 仍一并返回）
+
+> 前端大客户目录「查看」弹窗与「编辑」回填都走这个接口；列表点「查看」即可看到完整手机号与具体生日 / 年龄。
+
+| code | message | 场景 |
+|---|---|---|
+| 1001 | 客户不存在或已被删除 | id 无效 |
+
+#### CUS-06 新增大客户
+
+`POST /api/customer` · 销售岗（`SALES_STAFF` / `SALES_MANAGER`）或主管级及以上 · `KeyCustomerController#create`
+
+**入参**：`KeyCustomerSaveRequest`（§10.14）
+
+**出参**：`Result<Long>` — 新客户 id
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管级及以上可以维护大客户档案 | 执行级非销售岗 |
+| 1002 | 已存在同名客户：{name} | 姓名重复 |
+| 1002 | 手机号 {phone} 已被客户「{name}」使用 | 手机号重复 |
+| 1003 | 生日不能是未来日期 / 状态值只能是 1（维护中）或 0（停止维护） | 入参越界 |
+
+#### CUS-07 编辑大客户
+
+`PUT /api/customer/{id}` · 销售岗或主管级及以上
+
+**入参**：`id` + `KeyCustomerSaveRequest`
+
+**出参**：`Result<Void>`
+
+> 全量保存：空字符串 / `null` 会**清空**对应字段；不传 `status` 保持原状态。重名与手机号查重均排除自身。
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管级及以上可以维护大客户档案 | 无写权限 |
+| 1001 | 客户不存在或已被删除 | id 无效 |
+| 1002 | 同 CUS-06 | 改名 / 改号撞车 |
+| 1003 | 同 CUS-06 | 入参越界 |
+
+#### CUS-08 停止 / 恢复维护
+
+`PUT /api/customer/{id}/status?status=0|1` · 主管级及以上 · `KeyCustomerController#updateStatus`
+
+**出参**：`Result<Void>`
+
+> 停止后档案与历史订单全部保留，仅退出生日提醒与 CUS-04 下拉；重复设置同一状态直接返回成功（幂等）。
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 没有权限修改大客户维护状态，请联系管理员或主管 | 非主管级 |
+| 1001 | 客户不存在或已被删除 | id 无效 |
+| 1003 | 状态值只能是 1（维护中）或 0（停止维护） | status 非法 |
 
 ---
 
@@ -5019,9 +5255,1890 @@ GET /api/todo/page?page=1&size=20&startDate=2026-11-01&endDate=2026-11-30&status
 
 流转：`P → A / R / C`，**单向不可回退**。
 
+### 13.29 大客户维护状态 `status`
+
+`key_customer.status` 专用。
+
+| code | 文案 | 含义 | 可做的操作 |
+|---|---|---|---|
+| 1 | 维护中 | 在服务名单内 | 参与生日提醒、出现在录单客户下拉、可编辑 |
+| 0 | 停止维护 | 客户暂不跟进（不是删除） | 档案与历史订单保留，退出生日提醒与录单下拉，可随时恢复 |
+
+> 本模块**不提供删除**：客户成过交后订单里留有 `customer_id`，删档案会让「买过什么」断链。停止维护是唯一的下线方式。
+> 与 `sales_order.status` 的 `X 已取消` 无关，两个 `status` 字段分属不同表。
+
+### 13.30 回收单状态 `status`
+
+`recycle_order.status` 专用（`RecycleStatus`），二手商品回收单的生命周期。
+
+| code | 文案 | 含义 | 可做的操作 |
+|---|---|---|---|
+| P | 待收货 | 回收单已建，等客户把货寄到工作室 | 可编辑；可确认收货（→ R）；可取消（→ X） |
+| R | 待验货 | 工作室已收到客户寄来的包裹，等验货 | 可验货处理：收购打款（→ D）或退回（→ J） |
+| D | 已收购 | 验货通过，已按最终收购价打款给客户 | 终态，只读（二次上架 / 拍卖不在本系统） |
+| J | 已退回 | 验货未通过，货已寄回客户（必填退回原因） | 终态，只读 |
+| X | 已取消 | 待收货阶段客户反悔 / 录错 | 终态；**仅此状态可删除** |
+
+流转：`P → R / X`，`R → D / J`，**单向不可回退**，原地不动也拒绝（返回 `1000`）。
+`D / J / X` 为终态，不再流转。`P → R` 写入 `receivedTime`；`R → D` 必须传 `payAmount` 并写入 `purchasedTime` / `payTime`；`R → J` 必须传 `rejectReason`；`P → X` 只改状态。
+
+### 13.31 回收商品成色 `itemCondition`
+
+`recycle_order.item_condition` 专用（`RecycleItemCondition`），可空（客户说不清成色时先不填）。
+
+| code | 文案 | 含义 |
+|---|---|---|
+| MISB | 全新未拆 | 盒未拆封（Mint In Sealed Box） |
+| OPENED | 已拆未摆 | 盒在、内袋未拆或仅开盒检查 |
+| DISPLAYED | 已摆无盒 | 摆件 / 无原盒 |
+| DAMAGED | 有损 / 缺件 | 断件、掉漆、配件缺失 |
+
+> 成色为客户建单时自述，最终以工作室验货为准（直接决定最终收购价 `payAmount`）。
+
+### 13.32 储值卡模板状态 `status`
+
+`prepaid_card_template.status` 专用（`PrepaidTemplateStatus`），模板是否可用于售卡。
+
+| code | 文案 | 含义 |
+|---|---|---|
+| 1 | 启用 | 默认值；出现在「客户购买储值卡」的模板下拉里，可售卡 |
+| 0 | 停用 | 不出现在售卡下拉（`PRE-03` 默认只返回启用）；**已售出的卡不受影响**，仍按售卡快照执行。有售卡记录的模板不能删除，只能停用 |
+
+### 13.33 储值卡订单状态 `status` / 显示状态 `displayStatus`
+
+`prepaid_card_order` 落库的 `status`（`PrepaidCardStatus`）只记**交易事实**，过期与否由到期时间推导，不跑定时任务。
+
+**落库状态 `status`**
+
+| code | 文案 | 含义 |
+|---|---|---|
+| A | 生效 | 默认值；售出的卡未作废、未退卡（是否过期看 `expireTime`） |
+| C | 已作废 | 终态；不可恢复，**仅此状态可删除** |
+| R | 已退卡 | 终态（售后退卡结算）；记录 `refundType / refundAmount / refundTime / refundReason / refundOperator`，不可作废 / 延期 / 删除 / 重复退卡 |
+
+**显示状态 `displayStatus`**（出参 `PrepaidOrderVO.displayStatus` / 列表筛选 `status` 入参，`PrepaidCardStatus.displayOf` 推导）
+
+| code | 文案 | 推导条件 | 可做的操作 |
+|---|---|---|---|
+| A | 生效中 | `status = A` 且 `expireTime` 非空且 `expireTime > now` | 可申请一次延期（模板 `extendMonths > 0` 且未延期过）、可作废 |
+| E | 已过期 | `status = A` 且 `expireTime` 非空且 `expireTime <= now` | 可申请一次延期（同上，延后到期时间从 `now` 起算）、可作废 |
+| L | 长期有效 | `status = A` 且 `expireTime IS NULL`（模板无有效期月数） | 无到期日、不支持延期；可作废 |
+| C | 已作废 | `status = C` | 终态，可删除 |
+| R | 已退卡 | `status = R` | 终态，保留记录与流水，不可退卡 / 消费 / 退货回退 / 作废 / 延期 / 删除 |
+
+> 筛选 `status=A` 是「生效中（未过期）」，不包含长期有效（`L` 单独筛）；`status=E` 只看已过期未作废的卡。`expired` 字段等价于 `displayStatus = E`。
+
+### 13.34 储值卡售后流水类型 `type`（`prepaid_card_flow.type`）
+
+| code | 文案 | 含义 |
+|---|---|---|
+| C | 消费扣款 | 客户用卡内余额消费：按到账面额减少余额（含赠送部分），`consumed_amount` 累加 |
+| T | 退货回退 | 用卡消费的订单发生退货：把消费金额退回卡内，`returned_amount` 累加（余额回补） |
+| F | 退卡结算 | 办理退卡时按规则退款，写 `status = R` 与 `refund_*` 字段 |
+
+### 13.35 退卡方式 `refundType` / `refundMode`（`PrepaidRefundType`）
+
+| code | 文案 | 条件 / 计算 |
+|---|---|---|
+| FULL | 全额退（未消费） | 净消费（`consumed_amount − returned_amount`）为 0（从未消费，或消费已全部退货回退）→ 退实付 `payAmount` |
+| PROPORTIONAL | 按比例退（已消费） | 净消费 > 0 → 应退 = 剩余余额（到账 − 已消费 + 退货回退）× 折扣率（`payAmount ÷ totalAmount`），四舍五入保留 2 位 |
+
 ---
 
-## 14. 变更记录
+## 14. 销售订单接口
+
+> 页面：**订单管理 → 所有订单**。落库 `sales_order`（主表）+ `sales_order_item`（明细）。
+> 设计原则：订单只记「交易事实」，**不直接扣库存**（库存增减由出库单负责）；金额一律由后端按明细重算，前端只显示。
+
+### 14.0 通用约定
+
+| 项 | 约定 |
+|---|---|
+| 金额口径 | `itemAmount = Σ(unitPrice × quantity)`；`payAmount = itemAmount + freightAmount − discountAmount`，结果小于 0 时收口为 `0`。**前端不参与计算**，避免两边差一分钱 |
+| 单号 `orderNo` | 留空时后端生成 `SO + yyyyMMdd + 4 位流水`；手填时要求**同一渠道内**不重复（不同渠道的原始单号允许撞车，不设数据库唯一索引），重复报 `1002` |
+| 状态流转 | `P 待发货 → S 已发货 → D 已完成`；`P / S` 可取消成 `X`。单向不可回退，原地不动也拒绝 |
+| 编辑 / 删除限制 | 仅「待发货」可改商品明细；**「待发货」「已取消」可删**，「已发货」「已完成」不可删（已产生真实履约，需保留对账） |
+| 商品明细 | `productId` 可空（渠道独有款未建档，只留名称快照）；`productName` / `productCode` / `unitPrice` 均为**下单时快照**，商品后来改名改价不影响历史单 |
+| 权限 | 查询对所有登录用户开放；写操作限**销售岗（`SALES_STAFF` / `SALES_MANAGER`）或主管级及以上**，越权返回 `code=403`「只有销售岗或主管可以…」 |
+| 关联大客户 | `customerId` 可空。传了则校验 `key_customer` 存在；`customerName` / `customerPhone` 未填时用档案值补齐，填了则以入参为准（渠道昵称常与档案姓名不同）。查询时可按 `customerId` 过滤 |
+
+**渠道枚举（`channel`）**
+
+| 编码 | 名称 |
+|---|---|
+| `PDD` | 拼多多 |
+| `DOUYIN` | 抖音直播 |
+| `MINIAPP` | 微信小程序 |
+| `TAOBAO` | 淘宝 / 天猫 |
+| `JD` | 京东 |
+| `XHS` | 小红书 |
+| `WECHAT` | 微信私域 |
+| `OFFLINE` | 线下门店 |
+| `OTHER` | 其他 |
+
+**状态枚举（`status`）**
+
+| 编码 | 名称 | 可做的操作 |
+|---|---|---|
+| `P` | 待发货 | 编辑明细、发货 → `S`、取消 → `X`、删除 |
+| `S` | 已发货 | 标记完成 → `D`、取消 → `X` |
+| `D` | 已完成 | 终态，无操作 |
+| `X` | 已取消 | 终态，可删除 |
+
+### 14.1 `SalesOrderVO`（订单）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | Long | 主键 |
+| orderNo | String | 订单号 |
+| channel / channelText | String / String | 渠道编码 / 中文名 |
+| status / statusText | String / String | 状态码 / 文案 |
+| customerName | String | 客户昵称 / 姓名 |
+| customerPhone | String | 客户电话 |
+| warehouseId | Long | 发货仓库 ID（`warehouse.id`），即发货地址；老订单可为空 |
+| warehouseName | String | 发货仓库名称，如「上海库」；仓库已删除时为空 |
+| warehouseAddress | String | 发货仓库地址，如「上海市浦东新区新川路180号」 |
+| province / city / district | String | 收货地址三级：省 / 市 / 区。直辖市与省直辖县的 `city` 是「市辖区」「县」这类占位层 |
+| addressDetail | String | 收货地址：街道 / 路名 + 门牌号 |
+| receiverAddress | String | 完整收货地址，后端按「省 市 区 门牌号」拼好（占位市跳过），列表 / 详情 / 面单都读它 |
+| orderTime | LocalDateTime | 下单时间 |
+| totalQuantity | Integer | 件数合计，按明细重算 |
+| itemAmount | BigDecimal | 商品金额合计（元） |
+| freightAmount | BigDecimal | 运费（元） |
+| discountAmount | BigDecimal | 优惠（元） |
+| payAmount | BigDecimal | 实付（元） |
+| shipTime / finishTime | LocalDateTime | 发货 / 完成时间，由状态流转写入 |
+| operator | String | 经办人（下单时的登录用户姓名） |
+| remark | String | 备注；状态流转会追加「[时间] 状态：备注」留痕行 |
+| itemCount | Integer | 明细行数（几款） |
+| productSummary | String | 商品摘要，如「初音未来、Saber 等 3 款」 |
+| items | `List<SalesOrderItemVO>` | 明细，**仅详情接口返回** |
+| canEdit / canDelete | Boolean | 仅「待发货」为 true |
+| canCancel | Boolean | 待发货 / 已发货为 true |
+| nextStatus / nextStatusText | String | 下一站状态与按钮文案：`S/发货`、`D/标记完成`，终态为空 |
+| createTime / updateTime | LocalDateTime | 审计字段 |
+
+**`SalesOrderItemVO`（明细）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | Long | 主键 |
+| productId | Long | 手办商品 ID，可空 |
+| productName | String | 商品名称快照 |
+| productCode | String | SKU 快照 |
+| unitPrice | BigDecimal | 成交单价（元） |
+| quantity | Integer | 件数 |
+| amount | BigDecimal | 小计 = 单价 × 件数，后端算 |
+| remark | String | 备注 |
+
+### 14.2 `SalesOrderSaveRequest`（新增 / 编辑入参）
+
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+|---|---|---|---|---|
+| orderNo | String | 否 | ≤ 40，同渠道内唯一 | 留空自动生成 |
+| channel | String | 是 | 渠道枚举 | 销售渠道 |
+| customerName | String | 否 | ≤ 50 | 客户昵称 / 姓名 |
+| customerPhone | String | 否 | ≤ 30 | 客户电话 |
+| warehouseId | Long | 否 | 须为未删除的正常仓 | 发货仓库（发货地址）。**留空**：新增默认取首个「使用中 + 正常仓」（上海库），编辑保持原值；退货仓（`is_return='Y'`）传了返回 `1003` |
+| province / city / district | String | 否 | 各 ≤ 50 | 收货地址三级（省 / 市 / 区）。三段要么都不传（走 `receiverAddress` 整串），要么传齐；有市无省、有区无市返回 `1003` |
+| addressDetail | String | 否 | ≤ 200 | 收货地址：街道 / 路名 + 门牌号 |
+| receiverAddress | String | 否 | ≤ 500 | 完整收货地址。**新前端不用传**：后端按三段 + 门牌号拼；仅老版本前端 / 接口直传整串地址时才读，三段都不为空时以拼接结果为准 |
+| orderTime | LocalDateTime | 是 | `yyyy-MM-dd HH:mm:ss` | 下单时间 |
+| freightAmount | BigDecimal | 否 | ≥ 0，默认 0 | 运费 |
+| discountAmount | BigDecimal | 否 | ≥ 0，默认 0 | 优惠 |
+| remark | String | 否 | ≤ 500 | 备注 |
+| items | `List<SalesOrderItemRequest>` | 是 | 至少 1 行 | 商品明细 |
+
+**`SalesOrderItemRequest`**：`productId`（可选）、`productName`（必填 ≤ 200）、`productCode`（可选 ≤ 50）、`unitPrice`（必填 ≥ 0，2 位小数）、`quantity`（必填 ≥ 1）、`remark`（可选 ≤ 255）。
+
+**`SalesOrderStatusRequest`**：`status`（必填，`S` / `D` / `X`）、`remark`（可选，追加到订单备注留痕）。
+
+### ORD-01 分页查询订单
+
+`GET /api/orders/page` · 登录用户 · `SalesOrderController#page`
+
+**查询参数（`SalesOrderQuery`）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| page | long | 页码，默认 1，≥ 1 |
+| size | long | 每页条数，默认 10，1~500 |
+| keyword | String | 订单号 / 客户名 / 客户电话 / **商品名**模糊匹配 |
+| channel | String | 渠道编码精确匹配 |
+| status | String | `P` / `S` / `D` / `X`，留空查全部 |
+| startDate / endDate | LocalDate | 下单时间区间（含当天），按 `order_time` 过滤 |
+
+排序：`orderTime` 倒序，同时间按 id 倒序。
+
+```json
+{
+  "code": 200,
+  "message": "操作成功",
+  "data": {
+    "records": [
+      {
+        "id": 1,
+        "orderNo": "SO202612010001",
+        "channel": "PDD",
+        "channelText": "拼多多",
+        "status": "P",
+        "statusText": "待发货",
+        "customerName": "小林",
+        "customerPhone": "13800138001",
+        "orderTime": "2026-12-01T10:30:00",
+        "totalQuantity": 1,
+        "itemAmount": 699.00,
+        "freightAmount": 8.00,
+        "discountAmount": 0.00,
+        "payAmount": 707.00,
+        "itemCount": 1,
+        "productSummary": "初音未来 雪未来 1/7",
+        "canEdit": true,
+        "canCancel": true,
+        "canDelete": true,
+        "nextStatus": "S",
+        "nextStatusText": "发货"
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "size": 10,
+    "pages": 1
+  }
+}
+```
+
+### ORD-02 订单统计
+
+`GET /api/orders/summary` · 登录用户
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| total | long | 订单总数（未删除） |
+| pending | long | 待发货单数 |
+| monthOrders | long | 本月订单数（按 `orderTime` 所在自然月，**排除已取消**） |
+| monthAmount | BigDecimal | 本月销售额（实付金额合计，排除已取消） |
+
+### ORD-03 渠道 / 状态字典
+
+`GET /api/orders/dicts` · 登录用户
+
+```json
+{ "code": 200, "message": "操作成功", "data": {
+  "channels": { "PDD": "拼多多", "DOUYIN": "抖音直播", "MINIAPP": "微信小程序" },
+  "statuses": { "P": "待发货", "S": "已发货", "D": "已完成", "X": "已取消" }
+} }
+```
+
+### ORD-04 订单详情
+
+`GET /api/orders/{id}` · 登录用户 · 返回 `SalesOrderVO`，`items` 为完整明细。
+
+**错误码**：`1001 订单不存在或已删除`
+
+### ORD-05 新增订单
+
+`POST /api/orders` · 销售岗 / 主管级及以上 · `SalesOrderSaveRequest` → `Long`（新订单 id）
+
+规则：状态固定落 `P 待发货`；`operator` 取当前登录用户姓名；金额按明细重算后落库。
+
+**发货地址口径**：`warehouseId` 指向 `warehouse.id`（只读仓库主数据，必须是正常仓，退货仓返回 `1003`）。留空时新增默认取首个「使用中 + 正常仓」（按 `sort_no` 升序，当前即上海库），编辑不传则保留原值；目前实际发货只有上海库，以后在仓库设置里新增正常仓即可直接选，不用改表。
+
+**收货地址口径**：传 `province` / `city` / `district` / `addressDetail` 时，后端拼成 `receiverAddress`（单空格分隔，跳过 `市辖区` / `县` / `省直辖县级行政区划` 等占位市级节点）后落库；三段都不传时，把 `addressDetail`（或 `receiverAddress`）原样存进 `receiverAddress`，兼容接口直传整串地址。拼接结果超过 500 字返回 `1003`，不静默截断。
+
+**错误码**
+
+| code | message | 场景 |
+|---|---|---|
+| 1003 | 请选择销售渠道 / 请选择下单时间 / 请至少添加一款商品 / 件数至少为 1 … | 参数校验 |
+| 1003 | 销售渠道不存在：xxx | `channel` 不在枚举内 |
+| 1003 | 发货仓库不存在或已被删除 | `warehouseId` 查不到 |
+| 1003 | 退货仓不能作为发货地址 | `warehouseId` 指向 `is_return='Y'` 的仓库 |
+| 1003 | 收货地址请先选择省份 / 请选择城市 / 请选择区县 | 三级只传了后两级 |
+| 1003 | 收货地址过长（xxx 字），请精简门牌号（最多 500 字） | 拼接结果超列宽 |
+| 1002 | 该渠道下已存在订单号：xxx | 同渠道单号重复 |
+| 403 | 只有销售岗或主管可以新增订单 | 无写权限 |
+
+### ORD-06 编辑订单
+
+`PUT /api/orders/{id}` · 销售岗 / 主管级及以上 · 明细**整体替换**（先删后插，同一事务）。
+
+发货地址与新增同口径：传 `warehouseId` 时校验并更新，不传则保留原值。收货地址与新增同口径：传三级 + 门牌号时后端重拼 `receiverAddress`；老订单（三列为空、只有整串地址）不传三级时，`addressDetail` / `receiverAddress` 原样保存。
+
+**错误码**：`1001 订单不存在或已删除`；`1000 「已发货」的订单不能改商品明细，只有「待发货」可以编辑`；发货仓库 / 地址相关同 ORD-05。
+
+### ORD-07 订单状态流转
+
+`PUT /api/orders/{id}/status` · 销售岗 / 主管级及以上
+
+合法流转：`P→S`（写 `shipTime`）、`S→D`（写 `finishTime`）、`P→X`、`S→X`。备注非空时追加一行留痕。
+
+**错误码**：`1000 订单当前是「已发货」，不能改成「待发货」`
+
+### ORD-08 删除订单
+
+`DELETE /api/orders/{id}` · 销售岗 / 主管级及以上 · 逻辑删除，明细一并删除。
+
+可删状态：`P 待发货`、`X 已取消`。`S 已发货` / `D 已完成` 已产生真实履约记录，不可删除（要作废请走取消）。
+
+**错误码**：`1000 「已发货」的订单不能删除：已经发货或完成，产生了真实履约记录…`
+
+### ORD-09 大客户购买记录
+
+`GET /api/orders/purchase-history/{customerId}` · 登录用户 · `SalesOrderController#purchaseHistory`
+
+大客户页面「购买记录」抽屉专用：一次返回**汇总 + 订单 + 每单明细**，前端不必先查订单再逐单查明细。
+
+**入参**：`customerId`（`key_customer.id`）
+
+**出参**：`Result<CustomerPurchaseHistoryVO>`
+
+```
+CustomerPurchaseHistoryVO {
+  customerId, customerName,
+  orderCount,        // 有效成交笔数，剔除 status='X'
+  totalAmount,       // 累计实付，剔除 status='X'
+  firstOrderTime, lastOrderTime,
+  orders: [{
+    id, orderNo, channel, channelText, status, statusText,
+    orderTime, payAmount, totalQuantity,
+    lines: [{ productName, productCode, quantity, unitPrice, amount }]
+  }]
+}
+```
+
+> **两个口径要分清**：汇总（`orderCount` / `totalAmount`）剔除已取消单 —— 取消单没产生成交；但 `orders` 列表**仍然带上已取消单并标注状态**，直接藏起来会让人以为漏单。前端在「列表条数 > 成交笔数」时提示「汇总不含已取消订单」。
+> **上限保护**：单次最多返回 200 笔，避免极端客户一次拉爆页面；要看更早的单，去 ORD-01 按 `customerId` 筛选更合适。
+
+| code | message | 场景 |
+|---|---|---|
+| 1001 | 客户不存在或已被删除 | `customerId` 无效 |
+
+---
+
+## 15. 回收系统接口
+
+> 页面：**菜单 → 回收系统 → 二手商品回收**（`/recycle/list`，列表与统计）、**新增回收单**（`/recycle/create`，独立建单 / 编辑页）。
+> 落库 `recycle_order`（单表，无明细表：一张回收单就是一位客户寄回的一件 / 一批货，名称与件数合计录在单头）。
+> 业务流程：客户同意把闲置手办卖回工作室 → 建单（待收货）→ 客户寄货到工作室 → 工作室确认收货（待验货）→ 验货通过则按最终收购价收购并打款（已收购）；验货不通过则退回（已退回）。
+> 二次上架 / 拍卖**不在本系统内**（后续由其他模块承接，回收单只负责把货从客户手里收回来并记清打款）。
+
+### 15.0 通用约定
+
+| 项 | 约定 |
+|---|---|
+| 金额口径 | `expectedAmount` 客户期望价 / `offerAmount` 我方初估报价 / `payAmount` 最终收购价（即打款金额）。三个金额互不换算，**最终成交以验货时的 `payAmount` 为准**；只有 `R → D` 才写 `payAmount`，退回 / 取消不产生打款 |
+| 单号 `recycleNo` | 留空时后端生成 `RC + yyyyMMdd + 4 位流水`（取号包含已逻辑删除的记录，避免重号）；手填要求在未删除记录内唯一，重复报 `1002`；**编辑时忽略 `recycleNo`，保留原单号** |
+| 状态流转 | `P 待收货 → R 待验货 → D 已收购`；`R → J 已退回`；`P → X 已取消`。单向不可回退、原地不动也拒绝（`1000`）；详见 §13.30 |
+| 编辑 / 删除限制 | 仅「待收货」可编辑（`REC-06`）；仅「已取消」可删除（`REC-08`，逻辑删除）。已收购 / 已退回的单据要留档对账，不可删 |
+| 可空字段 | 建单只强制客户姓名 + 回收商品名称 + 件数（≥1），电话 / 成色 / 期望价 / 初估 / 寄回物流 / 备注都可后补；编辑传空（`null` 或空串）表示清空该项（实体可空字段均为 `FieldStrategy.ALWAYS`，如清掉填错的快递单号 / 初估报价） |
+| 关联大客户 | `customerId` 可空（散客也能收）；传了必须存在（未删除的 `key_customer`），否则 `1003`。`customerName` / `customerPhone` 未填时用档案补齐，填了则以入参为准（均为建单时的快照，档案改名换号不影响历史单） |
+| 权限 | 查询（`REC-01`~`REC-04`）对所有登录用户开放；写操作（`REC-05`~`REC-08`）限**销售岗（`SALES_STAFF` / `SALES_MANAGER`）或主管级及以上**，越权返回 `code=403`「只有销售岗或主管级及以上可以维护回收单」。前端菜单「新增回收单」与 `/recycle/create` 路由守卫同口径 |
+| 出参操作标识 | `RecycleOrderVO` 带 `canEdit / canReceive / canInspect / canCancel / canDelete`，由后端按「当前用户有写权限且状态允许」算好（`canReceive` = P 可确认收货，`canInspect` = R 可验货处理），前端据此渲染列表操作栏，避免「按钮能点但接口 403」 |
+
+### 15.1 `RecycleOrderVO`（回收单）
+
+```json
+{
+  "id": 1,
+  "recycleNo": "RC202612180001",
+  "customerId": 1,
+  "customerName": "沈亦舟",
+  "customerPhone": "13800138001",
+  "itemName": "初音未来 1/7 手办 日版初版",
+  "itemCondition": "MISB",
+  "itemConditionText": "全新未拆",
+  "quantity": 1,
+  "expectedAmount": 680.00,
+  "offerAmount": 600.00,
+  "payAmount": null,
+  "expressCompany": null,
+  "trackingNo": null,
+  "status": "P",
+  "statusText": "待收货",
+  "receivedTime": null,
+  "purchasedTime": null,
+  "payTime": null,
+  "rejectReason": null,
+  "remark": null,
+  "operator": "系统管理员",
+  "createTime": "2026-12-18T10:20:00",
+  "updateTime": "2026-12-18T10:20:00",
+  "canEdit": true,
+  "canReceive": true,
+  "canInspect": false,
+  "canCancel": true,
+  "canDelete": false
+}
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | Long | 主键 |
+| `recycleNo` | String | 回收单号 `RC + yyyyMMdd + 4 位` |
+| `customerId` | Long | 关联大客户 `key_customer.id`，可空（散客） |
+| `customerName` / `customerPhone` | String | 客户姓名 / 电话快照 |
+| `itemName` | String | 回收商品名称 / 描述 |
+| `itemCondition` / `itemConditionText` | String | 成色编码（§13.31，可空）/ 中文名 |
+| `quantity` | Integer | 回收件数 |
+| `expectedAmount` / `offerAmount` / `payAmount` | BigDecimal | 客户期望价 / 我方初估报价 / 最终收购价（打款金额，仅 `R→D` 写入） |
+| `expressCompany` / `trackingNo` | String | 客户寄回快递公司 / 快递单号（可空） |
+| `status` / `statusText` | String | 状态编码（§13.30）/ 中文名 |
+| `receivedTime` | LocalDateTime | 确认收货时间（`P → R`） |
+| `purchasedTime` / `payTime` | LocalDateTime | 验货收购时间 / 打款时间（`R → D` 同时写入） |
+| `rejectReason` | String | 验货未通过 / 退回原因（`R → J` 必填） |
+| `remark` | String | 备注 |
+| `operator` | String | 建单人（当前登录用户姓名） |
+| `createTime` / `updateTime` | LocalDateTime | 建单 / 更新时间 |
+| `canEdit` / `canReceive` / `canInspect` / `canCancel` / `canDelete` | Boolean | 当前用户可做的操作（见 §15.0） |
+
+### 15.2 `RecycleOrderQuery`（`REC-01` 查询入参）
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `page` | long | 否 | 页码，默认 `1` |
+| `size` | long | 否 | 每页条数，默认 `10`（1~100） |
+| `keyword` | String | 否 | 模糊匹配：回收单号 / 客户姓名 / 客户电话 / 商品名称 / 快递单号 |
+| `status` | String | 否 | 状态精确过滤：`P / R / D / J / X`，留空查全部（非法值参数校验报错） |
+| `itemCondition` | String | 否 | 成色过滤：`MISB / OPENED / DISPLAYED / DAMAGED`，留空查全部 |
+| `startDate` / `endDate` | LocalDate | 否 | **建单日期**区间（含当天，`yyyy-MM-dd`） |
+| `sortBy` | String | 否 | `createDesc` 最近建单（默认）/ `createAsc` 最早建单 / `payAmountDesc` 收购价从高到低 |
+
+### 15.3 `RecycleOrderSaveRequest`（`REC-05` / `REC-06` 入参）
+
+| 字段 | 类型 | 必填 | 校验 / 说明 |
+|---|---|---|---|
+| `recycleNo` | String | 否 | ≤40；新增留空自动生成，手填校验未删除记录内唯一；**编辑忽略** |
+| `customerId` | Long | 否 | 关联大客户 ID，传了必须存在（`1003`） |
+| `customerName` | String | **是** | `@NotBlank` ≤80 |
+| `customerPhone` | String | 否 | ≤30；`^$|^[0-9+\-\s]{6,30}$`（只接受数字、空格、+、-） |
+| `itemName` | String | **是** | `@NotBlank` ≤200 |
+| `itemCondition` | String | 否 | ≤20；填了必须是 `MISB / OPENED / DISPLAYED / DAMAGED`（`1003`） |
+| `quantity` | Integer | **是** | `@NotNull @Min(1)` |
+| `expectedAmount` | BigDecimal | 否 | ≥0，最多 10 位整数 2 位小数 |
+| `offerAmount` | BigDecimal | 否 | ≥0，最多 10 位整数 2 位小数 |
+| `expressCompany` | String | 否 | ≤50 |
+| `trackingNo` | String | 否 | ≤60 |
+| `remark` | String | 否 | ≤500 |
+
+### 15.4 `RecycleOrderStatusRequest`（`REC-07` 入参）
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `status` | String | **是** | 目标状态：`R` 确认收货 / `D` 验货收购 / `J` 验货退回 / `X` 取消（`^[RDJX]$`） |
+| `payAmount` | BigDecimal | 条件 | 目标为 `D` 时**必填**（最终收购价 / 打款金额，≥0，10 位整数 2 位小数），否则 `1003`「验货通过请填写最终收购（打款）金额」 |
+| `rejectReason` | String | 条件 | 目标为 `J` 时**必填**（≤255），否则 `1003`「验货退回请填写退回原因」 |
+
+### 15.5 接口详情
+
+#### REC-01 `GET /api/recycle/page` 分页查询回收单
+
+- 权限：登录用户。
+- 入参：`RecycleOrderQuery`（§15.2），query string 绑定。
+- 出参：`PageResult<RecycleOrderVO>`。
+- 说明：默认按建单时间倒序；`endDate` 按次日零点前比较，包含当天最后一刻的单。
+
+#### REC-02 `GET /api/recycle/summary` 回收单统计
+
+- 权限：登录用户。
+- 出参：`RecycleSummaryVO`：
+
+```json
+{ "total": 5, "pendingReceive": 1, "pendingInspect": 1, "purchasedCount": 1, "purchasedAmount": 860.00 }
+```
+
+| 字段 | 说明 |
+|---|---|
+| `total` | 回收单总数（未删除） |
+| `pendingReceive` | 待收货（`P`）单数 |
+| `pendingInspect` | 待验货（`R`）单数 |
+| `purchasedCount` | 已收购（`D`）单数 |
+| `purchasedAmount` | 已收购单累计打款金额（仅统计状态 `D` 的 `payAmount`，退回 / 取消不计） |
+
+- 说明：统计口径为全量未删除回收单，不随列表筛选条件变化。
+
+#### REC-03 `GET /api/recycle/dicts` 回收单字典
+
+- 权限：登录用户。
+- 出参：`Map`，固定两个键：
+
+```json
+{
+  "statuses": { "P": "待收货", "R": "待验货", "D": "已收购", "J": "已退回", "X": "已取消" },
+  "conditions": { "MISB": "全新未拆", "OPENED": "已拆未摆", "DISPLAYED": "已摆无盒", "DAMAGED": "有损 / 缺件" }
+}
+```
+
+#### REC-04 `GET /api/recycle/{id}` 回收单详情
+
+- 权限：登录用户。
+- 出参：`RecycleOrderVO`。不存在或已删除返回 `1001`「回收单不存在或已被删除」。
+
+#### REC-05 `POST /api/recycle` 新增回收单
+
+- 权限：销售岗 / 主管级及以上（否则 `403`）。
+- 入参：`RecycleOrderSaveRequest`（§15.3）。
+- 出参：`Long`（新单 id）。
+- 规则：初始状态固定 `P 待收货`；`operator` 取当前登录用户姓名；`recycleNo` 留空按 `RC + yyyyMMdd + 4 位` 生成（含已删除记录取最大号 +1），手填则校验未删除记录内唯一；`customerPhone` 未填且传了 `customerId` 时取档案电话补齐；`customerName` 始终以入参为准。
+
+```json
+{ "customerId": 1, "customerName": "沈亦舟", "customerPhone": "", "itemName": "初音未来 1/7 手办 日版初版", "itemCondition": "MISB", "quantity": 1, "expectedAmount": 680, "offerAmount": 600, "remark": "客户说盒角有磕碰，已拍图确认" }
+```
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管级及以上可以维护回收单 | 无写权限角色调用 |
+| 1002 | 回收单号已存在：xxx | 手填单号与未删除记录重复 |
+| 1003 | 成色只能是 MISB（全新未拆）/ OPENED（已拆未摆）/ DISPLAYED（已摆无盒）/ DAMAGED（有损 / 缺件） | `itemCondition` 非字典值 |
+| 1003 | 关联的大客户不存在或已被删除 | `customerId` 无效 |
+| 1003 | （各字段校验文案，如「客户姓名不能为空」「回收商品名称不能为空」「请填写回收件数」） | `@Valid` 校验未过 |
+
+#### REC-06 `PUT /api/recycle/{id}` 编辑回收单
+
+- 权限：销售岗 / 主管级及以上（否则 `403`）。
+- 入参：路径 `id` + `RecycleOrderSaveRequest`（§15.3）。
+- 规则：**仅「待收货」可编辑**，否则 `1000`「只有「待收货」的回收单可以编辑，当前状态：xxx」；`recycleNo` 忽略（不改单号）、状态不改；传空（`null` / 空串）清空对应可空字段（`customerId`、`customerPhone`、`itemCondition`、`expectedAmount`、`offerAmount`、`expressCompany`、`trackingNo`、`remark`）；`customerPhone` 传空时若关联了 `customerId` 会以档案电话补齐（与新增一致）。
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管级及以上可以维护回收单 | 无写权限角色调用 |
+| 1000 | 只有「待收货」的回收单可以编辑，当前状态：xxx | 状态非 `P` |
+| 1001 | 回收单不存在或已被删除 | `id` 无效 |
+| 1003 | 成色只能是 … / 关联的大客户不存在或已被删除 / 参数校验 | 同 `REC-05` |
+
+#### REC-07 `PUT /api/recycle/{id}/status` 回收单状态流转
+
+- 权限：销售岗 / 主管级及以上（否则 `403`）。
+- 入参：路径 `id` + `RecycleOrderStatusRequest`（§15.4）。
+- 合法流转：
+  - `P → R` 确认收货：写 `receivedTime = now`；
+  - `P → X` 取消：仅改状态；
+  - `R → D` 验货通过收购：必填 `payAmount`，写 `payAmount`、`purchasedTime = now`、`payTime = now`；
+  - `R → J` 验货未通过退回：必填 `rejectReason`。
+- 其余流转（回退、原地不动、终态再流转）返回 `1000`「回收单当前是「x」，不能改成「y」」。
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管级及以上可以维护回收单 | 无写权限角色调用 |
+| 1000 | 回收单当前是「xxx」，不能改成「xxx」 | 不允许的流转 |
+| 1001 | 回收单不存在或已被删除 | `id` 无效 |
+| 1003 | 验货通过请填写最终收购（打款）金额 / 收购价不能为负数 | `R → D` 未填或负数 `payAmount` |
+| 1003 | 验货退回请填写退回原因 | `R → J` 未填 `rejectReason` |
+| — | 状态只能是 P、R、D、J、X / 目标状态只能是 R、D、J、X | `@Valid` / 状态值非法 |
+
+#### REC-08 `DELETE /api/recycle/{id}` 删除回收单
+
+- 权限：销售岗 / 主管级及以上（否则 `403`）。
+- 规则：**仅「已取消」（`X`）可删**，否则 `1000`「只有「已取消」的回收单可以删除，当前状态：xxx」；逻辑删除。
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管级及以上可以维护回收单 | 无写权限角色调用 |
+| 1000 | 只有「已取消」的回收单可以删除，当前状态：xxx | 状态非 `X` |
+| 1001 | 回收单不存在或已被删除 | `id` 无效 |
+
+---
+
+## 16. 储值卡充值接口
+
+> 页面：**菜单 → 储值卡充值** 一级目录（排在「回收系统」下方），含 5 个页面：
+> **储值卡模板列表**（`/prepaid/template/list`）、**新增储值卡模板**（`/prepaid/template/create`，`?id=` 进入编辑）、
+> **储值卡购买记录**（`/prepaid/order/list`）、**客户购买储值卡**（`/prepaid/order/create`）、**储值卡售后**（`/prepaid/aftersale`）。
+> 落库三张表：`prepaid_card_template`（模板 = 充值档位 + 有效期 + 延期规则）、`prepaid_card_order`（售卡订单：一张卡一条记录，快照模板规则 + 消费 / 退货回退 / 退卡汇总）与 `prepaid_card_flow`（消费扣款 / 退货回退 / 退卡结算流水）。
+> 业务口径：客户充值 `payAmount` 实付，赠送 `bonusAmount`，到账 `totalAmount = payAmount + bonusAmount`（例如充 500 送 100，到账 600）。
+> 客户买一张卡 = 建一条售卡订单 + 一个卡号，有效期自购买时间起算，到期后可申请**一次**延期（按模板可延期月数顺延）。
+> 售后口径：未消费（净消费 = 0）全额退实付；已消费按折扣率（实付 ÷ 到账）退还剩余余额（到账 − 已消费 + 退货回退）；消费的订单发生退货时先把消费金额回退卡内，再按净消费重算。
+
+### 16.0 通用约定
+
+| 项 | 约定 |
+|---|---|
+| 金额口径 | `payAmount` 充值金额（客户实付）`> 0`；`bonusAmount` 赠送金额 `≥ 0`；`totalAmount = payAmount + bonusAmount` 由后端算好下发（`PrepaidTemplateVO` / `PrepaidTemplateOptionVO` / `PrepaidOrderVO` 同名字段），前端只显示 |
+| 有效期 | 模板 `validityMonths` 为固定月数（`1~600`）或 `null` = **长期有效**（不受时间限制）；出参 `longTerm` / `validityText`（`24 个月` / `长期有效`）便于展示。售卡时 `expireTime = buyTime.plusMonths(validityMonths)`，长期卡 `expireTime = null` |
+| 延期规则 | 模板 `extendMonths` `0~120`（`0` = 不支持延期，出参 `extendable = extendMonths > 0 && 非长期`）。**每张售出的卡限申请一次延期**；长期有效模板必须 `extendMonths = 0`（否则 `1003`）。延期时 `base = expireTime > now ? expireTime : now`，`newExpire = base.plusMonths(extendMonths)`（未到期从原到期日顺延，已过期从当前时间顺延），写 `extended = 1` / `extendTime = now` |
+| 模板快照 | 售卡时把 `templateName / payAmount / bonusAmount / validityMonths / extendMonths` 抄进订单；模板后来改档位 / 改有效期 / 停用，**不影响已售出的卡**（历史卡按快照执行） |
+| 状态推导 | 订单落库 `status` 只有 `A 生效 / C 已作废 / R 已退卡`；出参 `displayStatus`（§13.33）按 `status` + `expireTime` + 当前时间推导为 `A 生效中 / E 已过期 / L 长期有效 / C 已作废 / R 已退卡`，不跑定时任务。列表筛选 `status` 直接用显示状态 `A / E / L / C / R`，与展示口径一致 |
+| 单号 / 卡号 | 售卡时后端生成：`orderNo = PC + yyyyMMdd + 4 位流水`、`cardNo = CD + yyyyMMdd + 4 位流水`（取号 SQL 包含已逻辑删除的记录，取同前缀最大流水 +1 防重号）；生成后不可修改 |
+| 编辑 / 删除限制 | 售卡订单**不提供编辑**（金额规则按快照）；**仅「已作废」（`C`）可删除**（`PPO-08`，逻辑删除），生效中 / 已过期 / 长期卡 / 已退卡是已发生交易要留档。模板**已有未删除售卡记录时不能删除**（`1000`，请改为停用）；模板可编辑，但只影响之后新售出的卡 |
+| 作废 | `PPO-07` 幂等保护：已作废再作废返回 `1000`；作废后可填原因（`reason` ≤255，可空 / body 可省略），写 `status = C` / `cancelTime` / `cancelReason`，**不可恢复**；已退卡（`R`）不能作废（`1000`） |
+| 消费与余额 | 消费登记按**到账面额**从余额扣减（含赠送部分），`consumed_amount` 累加；退货回退把消费金额补回卡内，`returned_amount` 累加（≤ 已消费未回退金额）。`balanceAmount = totalAmount − consumedAmount + returnedAmount`；`netConsumedAmount = max(consumedAmount − returnedAmount, 0)`。仅「生效可用」（`status = A`、未退卡、未过期）的卡可以登记消费 / 退货回退 |
+| 退卡计算 | `discountRate = payAmount ÷ totalAmount`（4 位小数），`discountText` 如「8 折」；未消费（净消费 = 0）→ `FULL` 全额退 `payAmount`；已消费 → `PROPORTIONAL` 应退 = 剩余余额 × 折扣率（HALF_UP 保留 2 位）；消费已全部退货回退 → 回到 `FULL` 全额退；已过期 / 已作废 / 已退卡 / 余额为 0 不可退卡（`1000`）。计算统一由 `PrepaidRefundCalculator` 完成，列表 / 试算 / 结算同源 |
+| 售后退卡 | `PPA-07` 退卡成功写 `status = R`、`refund_type`、`refund_amount`、`refund_time`、`refund_reason`、`refund_operator`，并记一条 `F 退卡结算` 流水；退卡为终态不可撤销，不可再作废 / 延期 / 删除 / 重复退卡 |
+| 售后流水 | `prepaid_card_flow` 记 `C 消费扣款 / T 退货回退 / F 退卡结算`（金额统一存正数，方向由 `type` 决定）；`flowTime` 为业务发生时间（选填，默认当前），不能晚于当前、不能早于购卡时间（`1003`）；流水不可修改 / 删除 |
+| 可空字段 | 模板 `validityMonths`（`null` = 长期有效）、`remark`；订单 `customerId`（散客）、`customerPhone`、`remark`、`cancelReason`。编辑模板传空（`null` / 空串）清空对应可空字段（实体可空列均为 `FieldStrategy.ALWAYS`）；模板编辑时 `validityMonths` 改为 `null` 会同时把 `extendMonths` 强制归 0 |
+| 关联大客户 | `customerId` 可空（散客也能买）；传了必须存在（未删除的 `key_customer`），否则 `1003`。`customerName` / `customerPhone` 入参优先，电话没填且传了 `customerId` 时用档案补齐（姓名 / 电话为售卡时快照） |
+| 权限 | 查询（`PRE-01`~`PRE-04`、`PPO-01`~`PPO-04`、`PPA-01`~`PPA-04`）对所有登录用户开放；**模板维护**（`PRE-05`~`PRE-08`：新增 / 编辑 / 启停 / 删除）限**主管级及以上**，越权 `403`「只有主管级及以上可以维护储值卡模板」；**售卡订单维护**（`PPO-05`~`PPO-08`：售卡 / 延期 / 作废 / 删除）与**售后写操作**（`PPA-05`~`PPA-07`：消费登记 / 退货回退 / 退卡）限**销售岗（`SALES_STAFF` / `SALES_MANAGER`）或主管级及以上**，越权 `403`「只有销售岗或主管级及以上可以维护储值卡订单 / 储值卡售后」。前端菜单「新增储值卡模板」「客户购买储值卡」「储值卡售后」、`/prepaid/template/create`、`/prepaid/order/create` 与 `/prepaid/aftersale` 路由守卫、按钮显隐同口径 |
+| 出参操作标识 | `PrepaidTemplateVO` 带 `canEdit / canToggle / canDelete`（`canDelete` 还需 `usedCount = 0`）；`PrepaidOrderVO` 带 `canExtend`（有写权限 + 生效 / 过期 + 可延期 + 未延期过）、`canCancel`（有写权限 + 未作废）、`canDelete`（有写权限 + 已作废）、`canConsume`（有写权限 + 生效可用 + 余额 > 0）、`canRollback`（有写权限 + 生效可用 + 有已消费未回退金额）、`canRefund`（有写权限 + 业务上可退）；`refundBlockReason` 给出不可退原因，前端据此渲染按钮与提示，避免「按钮能点但接口报错」 |
+| 演示数据 | `PrepaidCardDataInitializer`（`@Order(80)`，`app.init-prepaid-card.enabled`，默认开启）：模板表为空时写 4 个档位（充100送10 / 充200送50 / 充500送150 长期 / 充1000送400 已停用），订单表为空时写 5 条售卡单（已过期 / 已延期 / 生效中 / 长期有效 / 已作废各一条），并在流水表为空时给演示卡补售后样例：苏晚棠（充200送50）消费 80、退货回退 20；温以宁（充500送150 长期）消费 200 |
+
+### 16.1 `PrepaidTemplateVO`（储值卡模板）
+
+```json
+{
+  "id": 1,
+  "name": "充100送10",
+  "payAmount": 100.00,
+  "bonusAmount": 10.00,
+  "totalAmount": 110.00,
+  "validityMonths": 12,
+  "validityText": "12 个月",
+  "longTerm": false,
+  "extendMonths": 3,
+  "extendable": true,
+  "status": 1,
+  "statusText": "启用",
+  "remark": "新人首选档位（演示数据）",
+  "operator": "系统管理员",
+  "createTime": "2026-12-20T12:36:25",
+  "updateTime": "2026-12-20T12:36:25",
+  "usedCount": 3,
+  "canEdit": true,
+  "canToggle": true,
+  "canDelete": false
+}
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | Long | 主键 |
+| `name` | String | 模板名称（未删除模板内唯一） |
+| `payAmount` / `bonusAmount` | BigDecimal | 充值金额（客户实付）/ 赠送金额 |
+| `totalAmount` | BigDecimal | 到账金额 = `payAmount + bonusAmount`，后端计算 |
+| `validityMonths` | Integer | 有效期月数，`null` = 长期有效 |
+| `validityText` | String | 有效期文案：`N 个月` / `长期有效` |
+| `longTerm` | Boolean | 是否长期有效（`validityMonths == null`） |
+| `extendMonths` | Integer | 可延期月数（`0` = 不支持；每张售出的卡可申请一次延期，顺延该月数） |
+| `extendable` | Boolean | 是否支持延期：`!longTerm && extendMonths > 0` |
+| `status` / `statusText` | Integer / String | 模板状态（§13.32）：`1 启用 / 0 停用` / 中文名 |
+| `remark` | String | 备注 |
+| `operator` | String | 创建 / 最近编辑人姓名 |
+| `createTime` / `updateTime` | LocalDateTime | 创建 / 更新时间 |
+| `usedCount` | Long | 已售卡数量（未删除售卡订单数，`deleted = 0` 的订单，含已作废订单） |
+| `canEdit` / `canToggle` | Boolean | 当前用户可编辑 / 可启停（= 主管级及以上） |
+| `canDelete` | Boolean | 当前用户可删除（= 主管级及以上 且 `usedCount == 0`） |
+
+### 16.2 `PrepaidTemplateQuery`（`PRE-01` 查询入参）
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `page` | long | 否 | 页码，默认 `1`（≥1） |
+| `size` | long | 否 | 每页条数，默认 `10`（1~100） |
+| `keyword` | String | 否 | 模板名称模糊匹配 |
+| `status` | Integer | 否 | 模板状态精确过滤：`1 启用 / 0 停用`，留空查全部（非 0/1 参数校验报错） |
+| `sortBy` | String | 否 | `createDesc` 最近创建（默认）/ `createAsc` 最早创建 / `payAmountDesc` 充值金额从高到低 |
+
+### 16.3 `PrepaidTemplateSaveRequest`（`PRE-05` / `PRE-06` 入参）
+
+| 字段 | 类型 | 必填 | 校验 / 说明 |
+|---|---|---|---|
+| `name` | String | **是** | `@NotBlank` ≤80；未删除模板内唯一（重复 `1002`） |
+| `payAmount` | BigDecimal | **是** | `@NotNull @DecimalMin("0.01")`，≤10 位整数 2 位小数；充值（实付）金额必须大于 0 |
+| `bonusAmount` | BigDecimal | **是** | `@NotNull @DecimalMin("0.00")`，≤10 位整数 2 位小数；不赠送填 `0` |
+| `validityMonths` | Integer | 否 | 固定有效期月数 `1~600`；**留空 / `null` = 长期有效**（不受时间限制） |
+| `extendMonths` | Integer | **是** | `@NotNull @Min(0) @Max(120)`；每张卡可申请一次延期时顺延的月数，`0` = 不支持；**长期有效时必须为 0**，否则 `1003` |
+| `remark` | String | 否 | ≤500 |
+
+### 16.4 `PrepaidTemplateStatusRequest`（`PRE-07` 入参）
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `status` | Integer | **是** | 目标模板状态：`1 启用 / 0 停用`（`@NotNull @Min(0) @Max(1)`） |
+
+### 16.5 `PrepaidTemplateOptionVO`（`PRE-03` 出参）与 `PrepaidTemplateSummaryVO`（`PRE-02` 出参）
+
+`PRE-03` 返回 `List<PrepaidTemplateOptionVO>`（按 `payAmount` 升序、`id` 升序）：
+
+```json
+{
+  "id": 3,
+  "name": "充500送150",
+  "payAmount": 500.00,
+  "bonusAmount": 150.00,
+  "totalAmount": 650.00,
+  "validityMonths": null,
+  "validityText": "长期有效",
+  "longTerm": true,
+  "extendMonths": 0,
+  "extendable": false
+}
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` / `name` | Long / String | 模板 ID / 名称 |
+| `payAmount` / `bonusAmount` / `totalAmount` | BigDecimal | 充值 / 赠送 / 到账金额 |
+| `validityMonths` / `validityText` / `longTerm` | Integer / String / Boolean | 有效期月数（`null` = 长期）/ 文案 / 是否长期 |
+| `extendMonths` / `extendable` | Integer / Boolean | 可延期月数 / 是否支持延期 |
+
+`PRE-02` 返回 `PrepaidTemplateSummaryVO`：
+
+```json
+{ "total": 4, "enabled": 3, "disabled": 1, "longTerm": 1 }
+```
+
+| 字段 | 说明 |
+|---|---|
+| `total` | 模板总数（未删除） |
+| `enabled` / `disabled` | 启用（`status = 1`）/ 停用（`status = 0`）模板数 |
+| `longTerm` | 长期有效模板数（`validity_months IS NULL`） |
+
+### 16.6 `PrepaidOrderVO`（售卡订单 / 购买记录）
+
+```json
+{
+  "id": 11,
+  "orderNo": "PC202612200004",
+  "cardNo": "CD202612200004",
+  "templateId": 5,
+  "templateName": "充500送100",
+  "payAmount": 500.00,
+  "bonusAmount": 100.00,
+  "totalAmount": 600.00,
+  "validityMonths": 24,
+  "validityText": "24 个月",
+  "longTerm": false,
+  "extendMonths": 6,
+  "extendable": true,
+  "extended": false,
+  "extendTime": null,
+  "customerId": 1,
+  "customerName": "沈亦舟",
+  "customerPhone": "13800138001",
+  "buyTime": "2026-12-20T12:43:18",
+  "expireTime": "2028-12-20T12:43:18",
+  "status": "A",
+  "displayStatus": "A",
+  "statusText": "生效中",
+  "expired": false,
+  "daysLeft": 731,
+  "cancelReason": null,
+  "cancelTime": null,
+  "remark": null,
+  "operator": "系统管理员",
+  "createTime": "2026-12-20T12:43:19",
+  "updateTime": "2026-12-20T12:43:19",
+  "canExtend": true,
+  "canCancel": true,
+  "canDelete": false,
+  "consumedAmount": 0.00,
+  "returnedAmount": 0.00,
+  "netConsumedAmount": 0.00,
+  "balanceAmount": 600.00,
+  "discountRate": 0.8333,
+  "discountText": "8.33 折",
+  "refundMode": "FULL",
+  "refundModeText": "全额退（未消费）",
+  "refundableAmount": 500.00,
+  "refundRuleText": "未消费（或消费已全部退货回退）：全额退还实付金额 ¥500.00",
+  "refundType": null,
+  "refundTypeText": null,
+  "refundAmount": null,
+  "refundTime": null,
+  "refundReason": null,
+  "refundOperator": null,
+  "canConsume": true,
+  "canRollback": false,
+  "canRefund": true,
+  "refundBlockReason": null
+}
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | Long | 主键 |
+| `orderNo` | String | 售卡订单号 `PC + yyyyMMdd + 4 位` |
+| `cardNo` | String | 卡号 `CD + yyyyMMdd + 4 位`（与订单 1:1） |
+| `templateId` / `templateName` | Long / String | 来源模板 ID / 模板名称快照 |
+| `payAmount` / `bonusAmount` | BigDecimal | 实付（充值）/ 赠送金额快照 |
+| `totalAmount` | BigDecimal | 到账金额 = `payAmount + bonusAmount` |
+| `validityMonths` / `validityText` / `longTerm` | Integer / String / Boolean | 有效期月数快照（`null` = 长期）/ 文案 / 是否长期 |
+| `extendMonths` / `extendable` | Integer / Boolean | 可延期月数快照（`0` = 不支持）/ 是否支持延期 |
+| `extended` / `extendTime` | Boolean / LocalDateTime | 是否已延期（每卡限一次）/ 延期办理时间 |
+| `customerId` | Long | 关联大客户 ID，可空（散客） |
+| `customerName` / `customerPhone` | String | 客户姓名 / 电话快照 |
+| `buyTime` | LocalDateTime | 购买时间（有效期起算点） |
+| `expireTime` | LocalDateTime | 到期时间 = `buyTime + validityMonths`；长期有效为 `null` |
+| `status` / `statusText` | String | 落库状态（§13.33）：`A 生效 / C 已作废 / R 已退卡`；`statusText` 为显示状态中文名（与 `displayStatus` 对应） |
+| `displayStatus` | String | 显示状态：`A 生效中 / E 已过期 / L 长期有效 / C 已作废 / R 已退卡`（推导规则见 §13.33） |
+| `expired` | Boolean | 是否已过期（等价 `displayStatus = E`） |
+| `daysLeft` | Long | 距到期天数（`ChronoUnit.DAYS`，已过期为负数；长期有效 `null`） |
+| `cancelReason` / `cancelTime` | String / LocalDateTime | 作废原因 / 作废时间（`status = C` 时写入） |
+| `remark` | String | 备注 |
+| `operator` | String | 经办人（售卡时登录用户姓名） |
+| `createTime` / `updateTime` | LocalDateTime | 建单 / 更新时间 |
+| `consumedAmount` / `returnedAmount` | BigDecimal | 累计消费金额（含赠送，按面额扣）/ 累计退货回退金额（退回卡内） |
+| `netConsumedAmount` / `balanceAmount` | BigDecimal | 净消费 = `max(consumedAmount − returnedAmount, 0)` / 剩余余额 = `totalAmount − consumedAmount + returnedAmount` |
+| `discountRate` / `discountText` | BigDecimal / String | 折扣率 = `payAmount ÷ totalAmount`（4 位小数）/ 文案如「8 折」 |
+| `refundMode` / `refundModeText` | String | 按当前消费情况判定的退卡方式（§13.35）：`FULL / PROPORTIONAL` 与中文 |
+| `refundableAmount` / `refundRuleText` | BigDecimal / String | 按规则当前应退金额与计算过程文案 |
+| `refundType` / `refundTypeText` | String | 已记录的退卡方式（`status = R` 时才有；§13.35） |
+| `refundAmount` / `refundTime` / `refundReason` / `refundOperator` | BigDecimal / LocalDateTime / String / String | 已退卡时的退款金额 / 退卡时间 / 退卡原因 / 退卡经办人 |
+| `canExtend` | Boolean | 当前用户可申请延期：有写权限 且 `status = A` 且非长期 且 `extendMonths > 0` 且 `!extended`（已过期也可延，从当前时间顺延） |
+| `canCancel` | Boolean | 当前用户可作废：有写权限 且 `status = A` |
+| `canDelete` | Boolean | 当前用户可删除：有写权限 且 `status = C` |
+| `canConsume` | Boolean | 当前用户可登记消费：有写权限 且 `status = A` 且未过期（长期有效可用）且 `balanceAmount > 0` |
+| `canRollback` | Boolean | 当前用户可登记退货回退：有写权限 且 生效可用 且 `netConsumedAmount > 0` |
+| `canRefund` | Boolean | 当前用户可办理退卡：有写权限 且 `refundBlockReason == null` |
+| `refundBlockReason` | String | 不可退卡原因（如「已过期的储值卡不支持退卡」「该储值卡已退卡，不能重复退卡」「卡内余额已用完，无可退金额」）；可退时为 `null` |
+
+### 16.7 `PrepaidOrderQuery`（`PPO-01` 查询入参）
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `page` | long | 否 | 页码，默认 `1`（≥1） |
+| `size` | long | 否 | 每页条数，默认 `10`（1~100） |
+| `keyword` | String | 否 | 模糊匹配：订单号 / 卡号 / 客户姓名 / 客户电话 / 模板名称 |
+| `status` | String | 否 | 显示状态过滤（§13.33）：`A 生效中 / E 已过期 / L 长期有效 / C 已作废 / R 已退卡`，留空查全部（`^$|^[AELCR]$`，非法值参数校验报错）。`A` 不含长期有效 |
+| `templateId` | Long | 否 | 按储值卡模板 ID 精确过滤（含已停用模板的历史卡） |
+| `startDate` / `endDate` | LocalDate | 否 | **购买日期**区间（含当天，`yyyy-MM-dd`），按 `buyTime` 比较，`endDate` 按次日零点前 |
+| `sortBy` | String | 否 | `buyTimeDesc` 购买时间倒序（默认）/ `buyTimeAsc` 购买时间正序 / `payAmountDesc` 实付金额从高到低 |
+
+### 16.8 `PrepaidOrderCreateRequest`（`PPO-05` 入参）
+
+| 字段 | 类型 | 必填 | 校验 / 说明 |
+|---|---|---|---|
+| `templateId` | Long | **是** | `@NotNull`；必须是存在且 `status = 1 启用` 的模板（否则 `1003`「所选储值卡模板不存在或已停用」）；金额 / 有效期 / 延期月数按该模板拍快照 |
+| `customerId` | Long | 否 | 关联大客户 ID；传了必须存在（未删除 `key_customer`），否则 `1003`「关联的大客户不存在或已被删除」 |
+| `customerName` | String | **是** | `@NotBlank` ≤80 |
+| `customerPhone` | String | 否 | ≤30；`^$|^[0-9+\-\s]{6,30}$`（只接受数字、空格、+、-）；没填且传了 `customerId` 用档案电话补齐 |
+| `buyTime` | LocalDateTime | **是** | `@NotNull @JsonFormat("yyyy-MM-dd HH:mm:ss")`；购买时间，有效期起算点 |
+| `remark` | String | 否 | ≤500 |
+
+### 16.9 `PrepaidOrderCancelRequest`（`PPO-07` 入参，可选）
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `reason` | String | 否 | 作废原因 ≤255（`@Size(max = 255)`）；可不传 body / 传空对象 / 空串（落库为 `null`） |
+
+### 16.10 `PrepaidOrderSummaryVO`（`PPO-02` 出参）
+
+```json
+{
+  "total": 5,
+  "activeCount": 2,
+  "expiredCount": 1,
+  "longTermCount": 1,
+  "cancelledCount": 1,
+  "totalPayAmount": 900.00,
+  "totalBonusAmount": 220.00,
+  "refundedCount": 0,
+  "refundedAmount": 0.00
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `total` | 售卡订单总数（未删除） |
+| `activeCount` | 生效中张数：`status = A` 且 `expire_time` 非空且 `> now` |
+| `expiredCount` | 已过期张数：`status = A` 且 `expire_time` 非空且 `<= now`（仍未作废，可申请延期） |
+| `longTermCount` | 长期有效张数：`status = A` 且 `expire_time IS NULL` |
+| `cancelledCount` | 已作废张数：`status = C` |
+| `totalPayAmount` / `totalBonusAmount` | 累计实收 / 累计赠送金额（**仅统计未作废 `status = A` 的卡**，含已过期；长期卡也计入） |
+| `refundedCount` / `refundedAmount` | 已退卡张数 / 累计退卡金额（`status = R` 的 `refund_amount` 之和） |
+
+- 说明：统计口径为全量未删除售卡订单，不随列表筛选条件变化。
+
+### 16.11 储值卡售后入参（`PPA-05` / `PPA-06` / `PPA-07`）
+
+**`PrepaidAfterSaleQuery`（`PPA-01` 查询入参）**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `page` / `size` | long | 否 | 页码默认 `1`（≥1）/ 每页条数默认 `10`（1~100） |
+| `keyword` | String | 否 | 模糊匹配：卡号 / 订单号 / 客户姓名 / 客户电话 / 模板名称 |
+| `status` | String | 否 | 显示状态（§13.33）：`A 生效中 / E 已过期 / L 长期有效 / R 已退卡`，留空查全部（`^$|^[AELR]$`；售后列表不含已作废） |
+| `consumeState` | String | 否 | 消费情况：`UNUSED` 净消费为 0（未消费）/ `USED` 净消费 > 0（已消费），留空查全部 |
+| `sortBy` | String | 否 | `buyTimeDesc` 购买时间倒序（默认）/ `buyTimeAsc` 购买时间正序 / `consumedDesc` 已消费金额从高到低 |
+
+**`PrepaidFlowRequest`（`PPA-05` 消费登记 / `PPA-06` 退货回退入参）**
+
+| 字段 | 类型 | 必填 | 校验 / 说明 |
+|---|---|---|---|
+| `amount` | BigDecimal | **是** | `@NotNull @DecimalMin("0.01") @Digits(integer=10, fraction=2)`，传正数；消费 ≤ 当前剩余余额，退货回退 ≤ 已消费未回退金额（超限 `1000`） |
+| `flowTime` | LocalDateTime | 否 | `@JsonFormat("yyyy-MM-dd HH:mm:ss")`，业务发生时间，默认当前；不能晚于当前、不能早于购卡时间（`1003`） |
+| `remark` | String | 否 | 备注 ≤255 |
+
+**`PrepaidRefundRequest`（`PPA-07` 退卡入参，body 可省略）**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `reason` | String | 否 | 退卡原因 ≤255，可空 / 空串转 `null` |
+
+### 16.12 储值卡售后出参
+
+**`PrepaidAfterSaleSummaryVO`（`PPA-02`）**
+
+```json
+{ "total": 5, "unusedPending": 2, "usedPending": 2, "refundedCount": 0, "refundedAmount": 0.00 }
+```
+
+| 字段 | 说明 |
+|---|---|
+| `total` | 售后卡总数（未删除且未作废：`status IN ('A','R')`，含已过期与已退卡） |
+| `unusedPending` | 未消费待退张数：`status = A`、未过期、`consumed_amount <= returned_amount` 且余额 > 0（可全额退） |
+| `usedPending` | 已消费待退张数：`status = A`、未过期、`consumed_amount > returned_amount` 且余额 > 0（按比例退） |
+| `refundedCount` / `refundedAmount` | 已退卡张数 / 累计退卡金额 |
+
+**`PrepaidCardFlowVO`（`PPA-04` 列表项）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` / `cardId` / `cardNo` | Long / Long / String | 流水 ID / 储值卡订单 ID / 卡号快照 |
+| `type` / `typeText` | String | 流水类型（§13.34）：`C 消费扣款 / T 退货回退 / F 退卡结算` / 中文名 |
+| `amount` | BigDecimal | 金额（正数；按 `type` 区分扣减 / 回补 / 退卡结算） |
+| `flowTime` / `remark` / `operator` / `createTime` | LocalDateTime / String / String / LocalDateTime | 业务发生时间 / 备注 / 经办人 / 记录创建时间 |
+
+**`PrepaidRefundPreviewVO`（`PPA-03` 退卡试算）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `cardId` / `orderNo` / `cardNo` / `templateId` / `templateName` / `customerName` / `customerPhone` | — | 卡与客户快照信息 |
+| `status` / `displayStatus` / `statusText` | String | 落库状态 / 显示状态 / 中文名（§13.33） |
+| `payAmount` / `bonusAmount` / `totalAmount` | BigDecimal | 实付 / 赠送 / 到账金额 |
+| `consumedAmount` / `returnedAmount` / `netConsumedAmount` / `balanceAmount` | BigDecimal | 已消费 / 退货回退 / 净消费 / 剩余余额 |
+| `discountRate` / `discountText` | BigDecimal / String | 折扣率（4 位）/ 折扣文案（如「8 折」） |
+| `refundMode` / `refundModeText` | String | 按当前消费判定的退卡方式（§13.35）与中文 |
+| `refundableAmount` / `refundRuleText` | BigDecimal / String | 试算应退金额与计算过程文案（不落库） |
+| `canRefund` / `blockReason` | Boolean / String | 业务上是否可退 / 不可退原因（不含当前用户权限） |
+| `refundType` / `refundTypeText` / `refundAmount` / `refundTime` / `refundReason` / `refundOperator` | — | 已退卡时的落库记录；未退卡为 `null` |
+
+### 16.13 接口详情
+
+#### PRE-01 `GET /api/prepaid/template/page` 分页查询储值卡模板
+
+- 权限：登录用户。
+- 入参：`PrepaidTemplateQuery`（§16.2），query string 绑定。
+- 出参：`PageResult<PrepaidTemplateVO>`（§16.1），每行带已售卡数量 `usedCount` 与操作标识。
+- 说明：默认按创建时间倒序；`usedCount` 按页批量统计一次（`GROUP BY template_id`），无 N+1。
+
+#### PRE-02 `GET /api/prepaid/template/summary` 储值卡模板统计
+
+- 权限：登录用户。
+- 出参：`PrepaidTemplateSummaryVO`（§16.5）。
+- 说明：统计口径为全量未删除模板，不随列表筛选条件变化。
+
+#### PRE-03 `GET /api/prepaid/template/options` 储值卡模板下拉选项
+
+- 权限：登录用户。
+- 入参：query `includeDisabled`（boolean，默认 `false`）：
+  - `false`：只返回启用中的模板 —— 「客户购买储值卡」选模板用；
+  - `true`：含停用模板 —— 「储值卡购买记录」按模板筛选时用（历史订单可能来自已停用模板）。
+- 出参：`List<PrepaidTemplateOptionVO>`（§16.5），按 `payAmount` 升序、`id` 升序。
+
+#### PRE-04 `GET /api/prepaid/template/{id}` 储值卡模板详情
+
+- 权限：登录用户。
+- 出参：`PrepaidTemplateVO`（§16.1）。不存在或已删除返回 `1001`「储值卡模板不存在或已被删除」。
+
+#### PRE-05 `POST /api/prepaid/template` 新增储值卡模板
+
+- 权限：主管级及以上（否则 `403`）。
+- 入参：`PrepaidTemplateSaveRequest`（§16.3）。
+- 出参：`Long`（新模板 id）。
+- 规则：初始状态固定 `1 启用`；`operator` 取当前登录用户姓名；名称在未删除模板内唯一（逻辑删除后允许复用旧名）；`validityMonths = null`（长期有效）时 `extendMonths` 必须为 `0`。
+
+```json
+{ "name": "充500送100 · 周年庆", "payAmount": 500, "bonusAmount": 100, "validityMonths": 24, "extendMonths": 6, "remark": "周年庆专享，不与其他优惠同享" }
+```
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有主管级及以上可以维护储值卡模板 | 无维护权限角色调用 |
+| 1002 | 储值卡模板名称已存在：xxx | 名称与未删除模板重复 |
+| 1003 | 长期有效的储值卡不支持设置延期月数，请将可延期月数填 0 | `validityMonths = null` 且 `extendMonths > 0` |
+| 1003 | 充值金额必须大于 0 / 赠送金额不能为负数 / 有效期月数必须在 1~600 之间（长期有效请留空）/ 可延期月数必须在 0~120 之间（0 表示不支持延期） | 业务兜底校验 |
+| 1003 | 模板名称不能为空 / 请填写充值金额 / 请填写赠送金额（不赠送填 0）/ 请填写可延期月数（不支持延期填 0）/ 备注最多 500 个字符 等 | `@Valid` 校验未过 |
+
+#### PRE-06 `PUT /api/prepaid/template/{id}` 编辑储值卡模板
+
+- 权限：主管级及以上（否则 `403`）。
+- 入参：路径 `id` + `PrepaidTemplateSaveRequest`（§16.3）。
+- 规则：整表单替换可空字段（传空清空 `remark`；`validityMonths` 传 `null` 改为长期有效并把 `extendMonths` 归 0）；**不改模板状态**（启停走 `PRE-07`），不改 `operator`；名称唯一校验排除自身；修改只影响之后新售出的卡，已售出的卡按售卡时快照执行。
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有主管级及以上可以维护储值卡模板 | 无维护权限角色调用 |
+| 1001 | 储值卡模板不存在或已被删除 | `id` 无效 |
+| 1002 | 储值卡模板名称已存在：xxx | 名称与其他未删除模板重复 |
+| 1003 | 同 `PRE-05` | 参数校验 / 长期卡带延期月数 |
+
+#### PRE-07 `PUT /api/prepaid/template/{id}/status` 启用 / 停用储值卡模板
+
+- 权限：主管级及以上（否则 `403`）。
+- 入参：路径 `id` + `PrepaidTemplateStatusRequest`（§16.4）。
+- 规则：`status = 0` 停用后模板不再出现在 `PRE-03` 默认下拉（不能用于新售卡），**已售出的卡不受影响**；`status = 1` 重新启用。入口是列表操作栏的停用 / 启用按钮（有售卡记录的模板不能删，只能停用）。
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有主管级及以上可以维护储值卡模板 | 无维护权限角色调用 |
+| 1001 | 储值卡模板不存在或已被删除 | `id` 无效 |
+| 1003 | 状态只能是 1（启用）或 0（停用） | `status` 非 0/1 |
+
+#### PRE-08 `DELETE /api/prepaid/template/{id}` 删除储值卡模板
+
+- 权限：主管级及以上（否则 `403`）。
+- 规则：**仅未被任何未删除售卡订单引用的模板可删**，否则 `1000`「该模板已有 N 条售卡记录，不能删除，可改为停用」；逻辑删除（`deleted = 1`），删除后名称可被重新使用、`PRE-03` 不再返回该模板，历史订单仍保留 `templateName` 快照。
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有主管级及以上可以维护储值卡模板 | 无维护权限角色调用 |
+| 1000 | 该模板已有 N 条售卡记录，不能删除，可改为停用 | 存在未删除售卡订单 |
+| 1001 | 储值卡模板不存在或已被删除 | `id` 无效 |
+
+#### PPO-01 `GET /api/prepaid/order/page` 分页查询售卡订单（购买记录）
+
+- 权限：登录用户。
+- 入参：`PrepaidOrderQuery`（§16.7），query string 绑定。
+- 出参：`PageResult<PrepaidOrderVO>`（§16.6）。
+- 说明：默认按购买时间倒序、同时间按 `id` 倒序；`status` 过滤与展示用同一个当前时间点推导 `displayStatus`，保证筛「已过期」看到的行标签也是「已过期」。
+
+#### PPO-02 `GET /api/prepaid/order/summary` 售卡订单统计
+
+- 权限：登录用户。
+- 出参：`PrepaidOrderSummaryVO`（§16.10）。
+
+#### PPO-03 `GET /api/prepaid/order/dicts` 售卡订单字典
+
+- 权限：登录用户。
+- 出参：`Map`，固定一个键 `statuses`（显示状态字典）：
+
+```json
+{ "statuses": { "A": "生效中", "E": "已过期", "L": "长期有效", "C": "已作废" } }
+```
+
+#### PPO-04 `GET /api/prepaid/order/{id}` 售卡订单详情
+
+- 权限：登录用户。
+- 出参：`PrepaidOrderVO`（§16.6）。不存在或已删除返回 `1001`「储值卡订单不存在或已被删除」。
+
+#### PPO-05 `POST /api/prepaid/order` 客户购买储值卡（新建售卡订单）
+
+- 权限：销售岗 / 主管级及以上（否则 `403`）。
+- 入参：`PrepaidOrderCreateRequest`（§16.8）。
+- 出参：`Long`（新售卡订单 id）。
+- 规则：
+  - 所选模板必须存在且 `status = 1 启用`，否则 `1003`「所选储值卡模板不存在或已停用」；
+  - 把模板的 `name / payAmount / bonusAmount / validityMonths / extendMonths` 拍快照进订单（长期有效或 `validityMonths = null` 时 `extendMonths` 记 `0`）；
+  - `expireTime = buyTime.plusMonths(validityMonths)`，长期有效为 `null`；`extended = 0`、`status = A`、`operator` = 当前登录用户姓名；
+  - 生成 `orderNo = PC + yyyyMMdd + 4 位` 与 `cardNo = CD + yyyyMMdd + 4 位`（取号包含已逻辑删除的记录，取最大流水 +1）；
+  - `customerId` 可空；传了必须存在（未删除 `key_customer`），否则 `1003`；`customerName` 始终以入参为准，`customerPhone` 入参优先、没填时用档案电话补齐。
+
+```json
+{ "templateId": 1, "customerId": 1, "customerName": "沈亦舟", "customerPhone": "", "buyTime": "2026-12-20 14:30:00", "remark": "客户到店购买，已当面说明有效期与延期规则" }
+```
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管级及以上可以维护储值卡订单 | 无写权限角色调用 |
+| 1003 | 所选储值卡模板不存在或已停用 | 模板不存在 / 已逻辑删除 / `status = 0` |
+| 1003 | 关联的大客户不存在或已被删除 | `customerId` 无效 |
+| 1003 | 请选择储值卡模板 / 请选择购买时间 / 客户姓名不能为空 / 客户电话格式不正确（只接受数字、空格、+ 和 -）/ 客户姓名最多 80 个字符 / 备注最多 500 个字符 等 | `@Valid` 校验未过 |
+
+#### PPO-06 `PUT /api/prepaid/order/{id}/extend` 申请延期（每卡限一次）
+
+- 权限：销售岗 / 主管级及以上（否则 `403`）。
+- 入参：路径 `id`（无 body）。
+- 规则：
+  - 已作废（`C`）→ `1000`「已作废的储值卡不能申请延期」；
+  - 长期有效（`expireTime = null`）→ `1000`「长期有效的储值卡没有到期日，无需延期」；
+  - 模板快照 `extendMonths <= 0` → `1000`「该储值卡不支持延期（可延期月数为 0）」；
+  - 已延期过（`extended = 1`）→ `1000`「每张储值卡只能申请一次延期，该卡已延期过」；
+  - 成功：`base = expireTime > now ? expireTime : now`（未到期从原到期日顺延，已过期从当前时间顺延相当于重新激活到期日），`newExpire = base.plusMonths(extendMonths)`，写 `expireTime / extended = 1 / extendTime = now`（条件更新 `status = A AND extended = 0` 防并发重复延期）。
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管级及以上可以维护储值卡订单 | 无写权限角色调用 |
+| 1000 | 已作废的储值卡不能申请延期 | `status = C` |
+| 1000 | 长期有效的储值卡没有到期日，无需延期 | `expireTime = null` |
+| 1000 | 该储值卡不支持延期（可延期月数为 0） | `extendMonths = 0` |
+| 1000 | 每张储值卡只能申请一次延期，该卡已延期过 | `extended = 1` |
+| 1001 | 储值卡订单不存在或已被删除 | `id` 无效 |
+
+#### PPO-07 `PUT /api/prepaid/order/{id}/cancel` 作废储值卡
+
+- 权限：销售岗 / 主管级及以上（否则 `403`）。
+- 入参：路径 `id` + `PrepaidOrderCancelRequest`（§16.9，**body 可省略**）。
+- 规则：已作废再次作废返回 `1000`「该储值卡已作废，无需重复操作」；成功写 `status = C` / `cancelTime = now` / `cancelReason`（空串转 `null`），**不可恢复**；条件更新 `status = A` 防并发。作废后该卡从统计的实收 / 赠送金额中剔除。
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管级及以上可以维护储值卡订单 | 无写权限角色调用 |
+| 1000 | 该储值卡已作废，无需重复操作 | `status = C` |
+| 1001 | 储值卡订单不存在或已被删除 | `id` 无效 |
+| 1003 | 作废原因最多 255 个字符 | `reason` 超长 |
+
+#### PPO-08 `DELETE /api/prepaid/order/{id}` 删除售卡订单
+
+- 权限：销售岗 / 主管级及以上（否则 `403`）。
+- 规则：**仅「已作废」（`C`）可删**，否则 `1000`「只有「已作废」的储值卡订单可以删除，当前状态：xxx（显示状态中文：生效中 / 已过期 / 长期有效）」；逻辑删除。删除后 `usedCount` 相应减少，未被引用的模板恢复可删。
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管级及以上可以维护储值卡订单 | 无写权限角色调用 |
+| 1000 | 只有「已作废」的储值卡订单可以删除，当前状态：xxx | 状态非 `C` |
+| 1001 | 储值卡订单不存在或已被删除 | `id` 无效 |
+
+#### PPA-01 `GET /api/prepaid/aftersale/page` 分页查询储值卡售后列表
+
+- 权限：登录用户。
+- 入参：`PrepaidAfterSaleQuery`（§16.11）。
+- 出参：`PageResult<PrepaidOrderVO>`（§16.6，含消费 / 余额 / 折扣 / 应退 / 退卡记录与 `canConsume / canRollback / canRefund / refundBlockReason`）。
+- 说明：只列未作废的卡（`status IN ('A','R')`，含已过期）；默认按购买时间倒序。
+
+#### PPA-02 `GET /api/prepaid/aftersale/summary` 储值卡售后统计
+
+- 权限：登录用户。
+- 出参：`PrepaidAfterSaleSummaryVO`（§16.12）。
+- 说明：统计未删除且未作废的卡（`status IN ('A','R')`），不随列表筛选变化。
+
+#### PPA-03 `GET /api/prepaid/aftersale/{id}/refund-preview` 退卡试算
+
+- 权限：登录用户。
+- 入参：路径 `id`。
+- 出参：`PrepaidRefundPreviewVO`（§16.12）。
+- 规则：按当前消费 / 退货回退数据试算，不落库；未消费（净消费 = 0）→ `FULL` 退实付；已消费 → `PROPORTIONAL` 退「剩余余额 × 折扣率」；`canRefund = false` 时 `blockReason` 给出原因（已过期 / 已作废 / 已退卡 / 余额为 0）。
+- 错误码：`1001` 储值卡订单不存在或已被删除。
+
+#### PPA-04 `GET /api/prepaid/aftersale/{id}/flows` 储值卡售后流水
+
+- 权限：登录用户。
+- 入参：路径 `id`。
+- 出参：`List<PrepaidCardFlowVO>`（§16.12），按 `flowTime` 倒序、`id` 倒序。
+- 错误码：`1001` 储值卡订单不存在或已被删除。
+
+#### PPA-05 `POST /api/prepaid/aftersale/{id}/consume` 登记消费扣款
+
+- 权限：销售岗 / 主管级及以上（否则 `403`「只有销售岗或主管级及以上可以维护储值卡售后」）。
+- 入参：路径 `id` + `PrepaidFlowRequest`（§16.11）。
+- 规则：仅「生效可用」（`status = A`、未退卡、未过期）可登记；`amount <= 当前剩余余额`（按到账面额扣减，含赠送）；成功写 `consumed_amount += amount` 并记一条 `C` 流水，`flowTime` 默认当前。
+- 错误码：
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管级及以上可以维护储值卡售后 | 无写权限角色调用 |
+| 1000 | 已退卡的储值卡不能登记消费 / 已作废的储值卡不能登记消费 / 已过期的储值卡不能登记消费 | 卡状态不允许 |
+| 1000 | 消费金额超过卡内余额（当前余额 ¥xxx） | `amount > balanceAmount` |
+| 1001 | 储值卡订单不存在或已被删除 | `id` 无效 |
+| 1003 | 金额必须大于 0 / 请填写金额 / 发生时间不能晚于当前时间 / 发生时间不能早于购卡时间 等 | 参数校验未过 |
+
+#### PPA-06 `POST /api/prepaid/aftersale/{id}/rollback` 登记退货回退
+
+- 权限：销售岗 / 主管级及以上（否则 `403`）。
+- 入参：路径 `id` + `PrepaidFlowRequest`（§16.11）。
+- 规则：仅生效可用的卡可登记；`amount <= 已消费未回退金额`（`consumed_amount − returned_amount`），没有可回退金额时拒绝；成功写 `returned_amount += amount` 并记一条 `T` 流水，余额回补，退卡试算按净消费重新计算（全部回退则回到 `FULL` 全额退）。
+- 错误码：
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管级及以上可以维护储值卡售后 | 无写权限角色调用 |
+| 1000 | 已退卡的储值卡不能登记退货回退 / 已作废的储值卡不能登记退货回退 / 已过期的储值卡不能登记退货回退 | 卡状态不允许 |
+| 1000 | 当前没有已消费未回退的金额，无需退货回退 | 净消费为 0 |
+| 1000 | 退货回退金额不能超过已消费未回退金额（当前 ¥xxx） | `amount > 净消费` |
+| 1001 | 储值卡订单不存在或已被删除 | `id` 无效 |
+| 1003 | 同 `PPA-05` | 参数校验未过 |
+
+#### PPA-07 `POST /api/prepaid/aftersale/{id}/refund` 办理退卡结算
+
+- 权限：销售岗 / 主管级及以上（否则 `403`）。
+- 入参：路径 `id` + `PrepaidRefundRequest`（§16.11，**body 可省略**）。
+- 规则：按 `PrepaidRefundCalculator` 同一口径重新计算（不信任前端试算值）；未消费 → `FULL` 退 `payAmount`；已消费 → `PROPORTIONAL` 退「剩余余额 × 折扣率」；成功条件更新 `status = R`、写 `refund_type / refund_amount / refund_time / refund_reason / refund_operator`，并记一条 `F 退卡结算` 流水；退卡为终态不可撤销。
+- 错误码：
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管级及以上可以维护储值卡售后 | 无写权限角色调用 |
+| 1000 | 该储值卡已退卡，不能重复退卡 | `status = R` |
+| 1000 | 已作废的储值卡不能退卡 | `status = C` |
+| 1000 | 已过期的储值卡不支持退卡 | `expireTime` 非空且 `<= now` |
+| 1000 | 卡内余额已用完，无可退金额 / 按当前消费与折扣计算，可退金额为 0 | 余额或应退为 0 |
+| 1000 | 储值卡状态已变化，请刷新后重试 | 并发状态变更（条件更新未命中） |
+| 1001 | 储值卡订单不存在或已被删除 | `id` 无效 |
+| 1003 | 退卡原因最多 255 个字符 | `reason` 超长 |
+
+---
+
+## 17. 数据概览接口
+
+> 页面：**首页 → 数据概览**（`/dashboard`）。原页面为写死的演示数据，现全部改为读库实时聚合：
+> 一个接口一次返回首屏所有区块 —— 顶部 4 张核心指标卡、运营速览 6 项、近 N 天出入库趋势、
+> 库存分布（品牌 / 仓库两套）、最新入库记录、最新销售订单。
+> 数据不做缓存、不落统计表、无定时任务，每次进入页面（或切换趋势天数 / 点击刷新）实时计算，保证看板数字与各业务列表一致。
+
+### 17.0 通用约定
+
+| 项 | 约定 |
+|---|---|
+| 权限 | 看板含销售额、库存成本、储值余额等经营数据，只对**管理员（`ADMIN`）/ 总经理（`GM`）/ 销售主管（`SALES_MANAGER`）**开放，其余角色调用 `DSH-01` 返回 `403`「只有管理员、总经理或销售主管可以查看数据概览」；前端菜单「数据概览」、`/dashboard` 路由守卫（`canViewDashboard`）同口径，无权直连被送回 `/home` |
+| 聚合方式 | 全部由 `DashboardMapper` 只读 SQL 直接聚合业务表（自定义 SQL 显式带 `deleted = 0`，不会被逻辑删除插件改写）；不缓存、不建统计表；`updatedAt` 为本次数据生成时间（服务器当前时间） |
+| 库存口径 | `stock` 未删除记录：`stockQuantity = SUM(quantity)`、`stockCost = SUM(total_cost)`；`stockSkuCount = COUNT(DISTINCT product_id) WHERE quantity > 0`（有货的款数） |
+| 今日入库 | `inbound_order` 入库方向（`direction = 'IN'`）且已入库（`status = 'C'`），`inbound_time ∈ [今天 00:00, 明天 00:00)`，件数取 `total_quantity` |
+| 待发货 | `sales_order` 状态 `P 待发货`：单数 + `SUM(pay_amount)` |
+| 本月销售 | `sales_order` 状态 `P / S / D`（**排除已取消 `X`**），`order_time ∈ [本月 1 日 00:00, 下月 1 日 00:00)`：单数 / 件数 `SUM(total_quantity)` / 实付 `SUM(pay_amount)` |
+| 出入库趋势 | `inbound_order` 已完成（`status = 'C'`）且**排除转储调拨**（`inbound_type <> 'T'`，调拨只是货在库位间挪动，计入会让出入库同时虚高），按 `DATE_FORMAT(inbound_time, '%Y-%m-%d')` 分天汇总；区间为 `[今天 − (days − 1), 今天]` 共 `days` 天（含今天），**无业务的天由 Service 补 0** 保证横轴连续；每点 `label` 为 `MM-dd` |
+| 库存分布 | 只统计有货行（`quantity > 0`），按件数降序（同件数按成本降序）；**按品牌**：`stock.brand` 去空格后为空归入「未填写品牌」；**按仓库**：`LEFT JOIN warehouse w ON w.id = s.warehouse_id AND w.deleted = 0`，仓库被删 / 未挂仓库归入「未分配仓库」；每项含件数 / 成本 / 涉及 SKU 款数 |
+| 运营速览 | 待入库单：`inbound_order` 入库方向且 `status = 'D'`（草稿未确认）；待处理回收单：`recycle_order` 状态 `P 待收货` + `R 待验货`；有效储值卡：`prepaid_card_order` `status = 'A'`（未作废、未退卡）且 `expire_time IS NULL OR expire_time > 当前时间`；储值余额：上述有效卡的 `SUM(pay_amount + bonus_amount − consumed_amount + returned_amount)`（到账余额含赠送）；维护中大客户：`key_customer` `status = 1`；在售商品：`figure_product` `status = 1` |
+| 最新入库记录 | 入库方向、已入库，按 `inbound_time DESC, id DESC` 取 6 条；`itemCount` 与 `productSummary` 由 Service 按单批量查 `inbound_item` 拼接（一款为商品名称，多款为「首款名称 等 N 款」）；`inboundTypeText` 按 `InboundType` 转文案 |
+| 最新销售订单 | `sales_order` 未删除，按 `order_time DESC, id DESC` 取 6 条（**含已取消单**，状态列会标出）；`channelText` / `statusText` 由 Service 按 `SalesChannel` / `SalesOrderStatus` 填好 |
+| 空数据 | 聚合结果为空时数字兜底为 `0` / `0.00`，列表为空数组；趋势始终返回 `days` 个点（全 0），前端展示「近 N 天暂无出入库记录」空态 |
+| 前端呈现 | `Dashboard.vue` 四段白卡片：头部（更新时间 + 刷新按钮 + 4 KPI）→ 运营速览（6 项可点击跳转对应列表页）→ 趋势（7 / 30 / 90 天切换，ECharts 面积折线）+ 库存分布（品牌 / 仓库切换，ECharts 环形图）→ 最新入库 + 最新销售订单（各 6 条，带「查看全部」）；切换趋势天数时整包重取 `DSH-01` |
+
+### 17.1 `DashboardQuery`（`DSH-01` 查询入参）
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `days` | Integer | 否 | 出入库趋势天数（含今天），默认 `30`，可选 `7 / 30 / 90`；校验 `1 ~ 365`，越界 `1003`「天数不能小于 1 / 天数不能超过 365」。其余区块与天数无关，一次返回 |
+
+### 17.2 `DashboardOverviewVO`（数据概览总览）
+
+```json
+{
+  "days": 30,
+  "updatedAt": "2026-12-20T17:26:13",
+  "summary": {
+    "stockQuantity": 14,
+    "stockSkuCount": 2,
+    "stockCost": 1680.00,
+    "todayInboundQuantity": 0,
+    "todayInboundCount": 0,
+    "pendingShipCount": 2,
+    "pendingShipAmount": 762.00,
+    "monthSalesCount": 2,
+    "monthSalesQuantity": 2,
+    "monthSalesAmount": 762.00
+  },
+  "ops": {
+    "pendingInboundCount": 7,
+    "pendingRecycleCount": 1,
+    "activePrepaidCount": 4,
+    "prepaidBalance": 1400.00,
+    "customerCount": 6,
+    "productCount": 2
+  },
+  "inboundTrend": [
+    { "date": "2026-11-21", "label": "11-21", "inboundQuantity": 6, "outboundQuantity": 37, "inboundCount": 1, "outboundCount": 2 }
+  ],
+  "stockByBrand": [
+    { "name": "FuRyu", "quantity": 8, "cost": 480.00, "skuCount": 1 }
+  ],
+  "stockByWarehouse": [
+    { "name": "上海库", "quantity": 14, "cost": 1680.00, "skuCount": 2 }
+  ],
+  "recentInbound": [
+    {
+      "id": 6,
+      "inboundNo": "RK202611210001",
+      "inboundType": "P",
+      "inboundTypeText": "采购入库",
+      "warehouseName": "上海库",
+      "totalQuantity": 6,
+      "totalAmount": 1200.00,
+      "itemCount": 1,
+      "productSummary": "初音未来 胡桃夹子 景品手办",
+      "inboundTime": "2026-11-21T10:00:00",
+      "operator": "系统管理员"
+    }
+  ],
+  "recentOrders": [
+    {
+      "id": 8,
+      "orderNo": "SO202612170001",
+      "channel": "DOUYIN",
+      "channelText": "抖音直播",
+      "customerName": "江砚",
+      "totalQuantity": 1,
+      "payAmount": 55.00,
+      "status": "P",
+      "statusText": "待发货",
+      "orderTime": "2026-12-17T20:30:00"
+    }
+  ]
+}
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `days` | Integer | 本次返回的趋势天数 |
+| `updatedAt` | LocalDateTime | 数据生成时间（服务器当前时间） |
+| `summary` | `DashboardSummaryVO` | 核心指标（§17.3） |
+| `ops` | `DashboardOpsVO` | 运营速览（§17.4） |
+| `inboundTrend` | `List<InboundTrendPointVO>` | 近 N 天出入库趋势，按日期升序、连续补 0（§17.5） |
+| `stockByBrand` / `stockByWarehouse` | `List<StockDistributionItemVO>` | 库存品牌分布 / 仓库分布，按件数降序（§17.6） |
+| `recentInbound` | `List<RecentInboundVO>` | 最新入库记录，最多 6 条（§17.7） |
+| `recentOrders` | `List<RecentOrderVO>` | 最新销售订单，最多 6 条（§17.8） |
+
+### 17.3 `DashboardSummaryVO`（核心指标）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `stockQuantity` | Long | 在库件数（`stock.quantity` 合计） |
+| `stockSkuCount` | Long | 在库 SKU 款数（有货的去重商品数） |
+| `stockCost` | BigDecimal | 库存成本总额（元） |
+| `todayInboundQuantity` / `todayInboundCount` | Long | 今日已入库件数 / 单数（入库方向、已入库、`inbound_time` 落在今天） |
+| `pendingShipCount` / `pendingShipAmount` | Long / BigDecimal | 待发货订单数 / 实付金额合计（`sales_order.status = P`） |
+| `monthSalesCount` / `monthSalesQuantity` / `monthSalesAmount` | Long / Long / BigDecimal | 本月订单数 / 件数 / 销售额（实付，已排除已取消单，按 `order_time` 落在当前自然月） |
+
+### 17.4 `DashboardOpsVO`（运营速览）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `pendingInboundCount` | Long | 待入库单数（入库方向、待入库草稿 `D`） |
+| `pendingRecycleCount` | Long | 待处理回收单数（待收货 `P` + 待验货 `R`） |
+| `activePrepaidCount` | Long | 有效储值卡张数（未作废、未退卡、未过期，长期有效也算） |
+| `prepaidBalance` | BigDecimal | 有效储值卡余额合计（元，到账余额 = 实付 + 赠送 − 已消费 + 退货回退） |
+| `customerCount` | Long | 维护中大客户数（`key_customer.status = 1`） |
+| `productCount` | Long | 启用中手办商品数（`figure_product.status = 1`） |
+
+### 17.5 `InboundTrendPointVO`（出入库趋势点）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `date` | String | 日期 `yyyy-MM-dd` |
+| `label` | String | 横轴短标签 `MM-dd` |
+| `inboundQuantity` / `outboundQuantity` | Long | 当日入库 / 出库件数（`direction = IN / OUT`） |
+| `inboundCount` / `outboundCount` | Long | 当日入库 / 出库单数 |
+
+### 17.6 `StockDistributionItemVO`（库存分布项）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `name` | String | 维度名称：品牌名 / 仓库名（缺失归入「未填写品牌」/「未分配仓库」） |
+| `quantity` | Long | 在库件数 |
+| `cost` | BigDecimal | 库存成本（元） |
+| `skuCount` | Long | 涉及 SKU 款数 |
+
+### 17.7 `RecentInboundVO`（最新入库记录）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | Long | 入库单 ID |
+| `inboundNo` | String | 入库单号，如 `RK202611210001` |
+| `inboundType` / `inboundTypeText` | String | 入库类型编码 / 文案（`P 采购 / R 退货 / T 调拨 / O 其他`） |
+| `warehouseName` | String | 仓库名称 |
+| `totalQuantity` / `totalAmount` | Integer / BigDecimal | 入库件数合计 / 入库金额合计（元） |
+| `itemCount` | Integer | 明细款数 |
+| `productSummary` | String | 商品摘要（一款为商品名，多款为「首款名称 等 N 款」） |
+| `inboundTime` | LocalDateTime | 入库时间 |
+| `operator` | String | 经办人 |
+
+### 17.8 `RecentOrderVO`（最新销售订单）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | Long | 订单 ID |
+| `orderNo` | String | 订单号，如 `SO202612170001` |
+| `channel` / `channelText` | String | 销售渠道编码 / 中文名（§13.1） |
+| `customerName` | String | 客户姓名 / 昵称 |
+| `totalQuantity` | Integer | 件数合计 |
+| `payAmount` | BigDecimal | 实付金额（元） |
+| `status` / `statusText` | String | 订单状态编码 / 中文名（`P 待发货 / S 已发货 / D 已完成 / X 已取消`） |
+| `orderTime` | LocalDateTime | 下单时间 |
+
+### 17.9 接口详情
+
+#### DSH-01 `GET /api/dashboard/overview` 数据概览总览
+
+- 权限：**管理员 / 总经理 / 销售主管**（否则 `403`「只有管理员、总经理或销售主管可以查看数据概览」）；前端菜单「数据概览」与 `/dashboard` 路由守卫同口径。
+- 入参：Query `DashboardQuery`（§17.1），`days` 可选、默认 `30`。
+- 出参：`DashboardOverviewVO`（§17.2）。
+- 规则：一次返回看板全部区块（核心指标 / 运营速览 / 趋势 / 库存分布 / 最新入库 / 最新订单），口径见 §17.0；趋势按 `days` 连续补 0；不做缓存、每次实时聚合。
+- 错误码：
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有管理员、总经理或销售主管可以查看数据概览 | 无权限角色调用 |
+| 1003 | 天数不能小于 1 / 天数不能超过 365 | `days` 越界（不在 `1 ~ 365`） |
+| 401 | 未登录或登录已过期 | 未携带有效 token |
+
+---
+
+## 18. 拍卖订单接口
+
+> 页面：**菜单 → 订单管理 → 拍卖订单**（`/order/auction/list`，列表 + 统计）、**新增拍卖订单**（`/order/auction/create`，独立建单 / 编辑页，`?id=` 进入编辑）。
+> 落库 `auction_order`（单表，一件拍品一单，不设明细表：拍品名称 / SKU / 一口价 / 件数直接录在单头）。
+> 业务口径：直播间一口价拍卖，拍品多为二手（记成色），也可以是全新；**只记交易、不扣库存**（成色沿用回收系统的 `MISB / OPENED / DISPLAYED / DAMAGED` 编码，两表互不引用）。
+
+### 18.0 通用约定
+
+| 项 | 约定 |
+|---|---|
+| 金额口径 | `price` 一口价（含税成交单价，>0）、`quantity` 件数（≥1）、`totalAmount = price × quantity` 由后端重算（保留 2 位小数） |
+| 拍品类型与成色 | `secondHand` 不传按 `true`（二手）；只有二手记 `itemCondition`（`MISB 全新未拆 / OPENED 已拆未摆 / DISPLAYED 已摆无盒 / DAMAGED 有损 / 缺件`，可空），传了非法值 `1003`「拍品成色不存在：xxx」；全新拍品强制清空成色（`itemCondition = null`） |
+| 单号 `auctionNo` | 留空时后端生成 `AU + yyyyMMdd + 4 位流水`（取号包含已逻辑删除的记录，避免重号；当日用尽 `1000`「当日拍卖单号已用尽，请手动填写拍卖单号」）；手填要求在未删除记录内唯一，重复报 `1002`「拍卖单号已存在：xxx」；**编辑时忽略 `auctionNo`，保留原单号** |
+| 状态流转 | 与销售订单同一状态机（`SalesOrderStatus`）：`P 待发货 → S 已发货 → D 已完成`，`P / S` 可取消成 `X`；单向不可回退、原地不动也拒绝（`1000`）。`P → S` 写 `shipTime`、`S → D` 写 `finishTime`；流转备注以 `[yyyy-MM-dd HH:mm] 状态：备注` 追加到 `remark` |
+| 编辑 / 删除限制 | 仅「待发货」（`P`）可编辑（`AUC-06`），编辑传空（`null` / 空串）清空客户 / 成色 / 地址 / 备注等可空字段；仅「待发货」与「已取消」可删除（`AUC-08`，逻辑删除），已发货 / 已完成要留档对账不可删 |
+| 可空字段 | 建单只强制拍品名称 + 成交时间 + 一口价 + 件数 + 买家姓名（或关联大客户）；直播场次 / SKU / 成色 / 电话 / 仓库 / 地址 / 备注都可空 |
+| 关联大客户 | `customerId` 可空（散客也能拍下）；传了必须存在（未删除的 `key_customer`），否则 `1003`；`customerName` / `customerPhone` 未填时用档案补齐，填了以入参为准（均为成交时快照） |
+| 发货地址 / 收货地址 | `warehouseId` 可空：不传默认取首个「使用中 + 正常仓」（按 `sort_no` 升序，当前即上海库）；传了必须存在且不能是退货仓（否则 `1003`「发货仓库不存在或已被删除」/「退货仓不能作为发货地址」）。收货地址支持省市区三段 + 门牌号，完整地址由后端拼（口径同 §14.0） |
+| 权限 | 查询（`AUC-01`~`AUC-04`）对所有登录用户开放；写操作（`AUC-05`~`AUC-08`）限**销售岗（`SALES_STAFF` / `SALES_MANAGER`）或主管级及以上**，越权返回 `code=403`「只有销售岗或主管可以维护拍卖订单」。前端菜单「新增拍卖订单」与 `/order/auction/create` 路由守卫同口径 |
+| 出参操作标识 | `AuctionOrderVO` 带 `canEdit / canCancel / canDelete / nextStatus / nextStatusText`，由后端按「当前用户有写权限且状态允许」算好（`nextStatusText`：`S` → 发货、`D` → 完成），前端据此渲染列表操作栏 |
+
+### 18.1 `AuctionOrderVO`（拍卖订单）
+
+```json
+{
+  "id": 1,
+  "auctionNo": "AU202612200001",
+  "auctionSession": "抖音直播 · 12月20日晚场",
+  "auctionTime": "2026-12-20T20:30:00",
+  "productId": null,
+  "productName": "初音未来 雪未来 1/7 手办",
+  "productCode": null,
+  "secondHand": true,
+  "itemCondition": "OPENED",
+  "itemConditionText": "已拆未摆",
+  "secondHandText": "二手",
+  "price": 680.00,
+  "quantity": 1,
+  "totalAmount": 680.00,
+  "customerId": 1,
+  "customerName": "沈亦舟",
+  "customerPhone": "13800138001",
+  "warehouseId": 1,
+  "warehouseName": "上海库",
+  "warehouseAddress": "上海市浦东新区新川路180号",
+  "province": "上海市",
+  "city": "市辖区",
+  "district": "浦东新区",
+  "addressDetail": "张江路 88 号",
+  "receiverAddress": "上海市 浦东新区 张江路 88 号",
+  "status": "P",
+  "statusText": "待发货",
+  "shipTime": null,
+  "finishTime": null,
+  "operator": "系统管理员",
+  "remark": "二手拍品，盒说齐",
+  "createTime": "2026-12-20T18:03:33",
+  "updateTime": "2026-12-20T18:03:33",
+  "canEdit": true,
+  "canCancel": true,
+  "canDelete": true,
+  "nextStatus": "S",
+  "nextStatusText": "发货"
+}
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | Long | 主键 |
+| `auctionNo` | String | 拍卖单号 `AU + yyyyMMdd + 4 位` |
+| `auctionSession` | String | 直播场次说明（可空） |
+| `auctionTime` | LocalDateTime | 成交时间 |
+| `productId` | Long | 关联手办商品 `figure_product.id`，可空（未建档拍品） |
+| `productName` / `productCode` | String | 拍品名称 / SKU 快照 |
+| `secondHand` / `secondHandText` | Boolean / String | 是否二手拍品 / 文案（二手 / 全新） |
+| `itemCondition` / `itemConditionText` | String | 二手成色编码（可空，全新为 `null`）/ 中文名 |
+| `price` / `quantity` / `totalAmount` | BigDecimal / Integer / BigDecimal | 一口价 / 件数 / 成交金额（`price × quantity`，后端算） |
+| `customerId` | Long | 关联大客户 `key_customer.id`，可空（散客） |
+| `customerName` / `customerPhone` | String | 买家姓名 / 电话快照 |
+| `warehouseId` / `warehouseName` / `warehouseAddress` | Long / String / String | 发货仓库 ID / 名称 / 地址（列表与详情按页批量补齐） |
+| `province` / `city` / `district` / `addressDetail` | String | 收货地址三段 + 门牌号（可空） |
+| `receiverAddress` | String | 完整收货地址（后端拼接，列表 / 详情唯一读口） |
+| `status` / `statusText` | String | 状态编码（`P 待发货 / S 已发货 / D 已完成 / X 已取消`）/ 中文名 |
+| `shipTime` / `finishTime` | LocalDateTime | 发货时间（`P→S`）/ 完成时间（`S→D`） |
+| `operator` | String | 建单人（当前登录用户姓名） |
+| `remark` | String | 备注（状态流转备注追加留痕） |
+| `createTime` / `updateTime` | LocalDateTime | 创建 / 更新时间 |
+| `canEdit` / `canCancel` / `canDelete` | Boolean | 当前用户可做的操作（见 §18.0） |
+| `nextStatus` / `nextStatusText` | String | 下一步状态与动作文案（`P` → `S` 发货，`S` → `D` 完成，终态为 `null`） |
+
+### 18.2 `AuctionOrderQuery`（`AUC-01` 查询入参）
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `page` | Integer | 否 | 页码，默认 `1` |
+| `size` | Integer | 否 | 每页条数，默认 `10`（≤100） |
+| `keyword` | String | 否 | 模糊匹配：拍卖单号 / 拍品名称 / 买家姓名 / 买家电话 / 直播场次 |
+| `status` | String | 否 | 状态过滤：`P / S / D / X`（`^$|^[PSDX]$`），留空查全部 |
+| `secondHand` | Boolean | 否 | `true` 只看二手拍品 / `false` 只看全新拍品，不传查全部 |
+| `startDate` / `endDate` | LocalDate | 否 | **成交日期**区间（含当天，`yyyy-MM-dd`，按 `auction_time` 比较） |
+
+### 18.3 `AuctionOrderSaveRequest`（`AUC-05` / `AUC-06` 入参）
+
+| 字段 | 类型 | 必填 | 校验 / 说明 |
+|---|---|---|---|
+| `auctionNo` | String | 否 | ≤40；新增留空自动生成，手填校验未删除记录内唯一；**编辑忽略** |
+| `auctionSession` | String | 否 | ≤100 |
+| `auctionTime` | LocalDateTime | **是** | `@NotNull`，格式 `yyyy-MM-dd HH:mm:ss` |
+| `productId` | Long | 否 | 关联商品 ID（不校验存在，仅作关联展示） |
+| `productName` | String | **是** | `@NotBlank` ≤200 |
+| `productCode` | String | 否 | ≤50 |
+| `secondHand` | Boolean | 否 | 不传按 `true`；`false` 时后端强制清空成色 |
+| `itemCondition` | String | 否 | ≤20；仅二手生效，填了必须是 `MISB / OPENED / DISPLAYED / DAMAGED`（`1003`） |
+| `price` | BigDecimal | **是** | `@NotNull @DecimalMin("0.01")`，最多 10 位整数 2 位小数；≤0 返回 `1003`「一口价必须大于 0」 |
+| `quantity` | Integer | **是** | `@NotNull @Min(1)` |
+| `customerId` | Long | 否 | 关联大客户 ID，传了必须存在（`1003`） |
+| `customerName` | String | 条件 | ≤80；未填且传了 `customerId` 时取档案姓名，两者都没有返回 `1003`「请填写买家姓名（或选择关联大客户）」 |
+| `customerPhone` | String | 否 | ≤30；`^$|^[0-9+\-\s]{6,30}$`；未填且关联大客户时取档案电话 |
+| `warehouseId` | Long | 否 | 发货仓库；不传新增默认首个使用中正常仓、编辑保持原值（见 §18.0） |
+| `province` / `city` / `district` | String | 否 | ≤50；三段需按「省 → 市 → 区」顺序成对出现，否则 `1003` |
+| `addressDetail` | String | 否 | ≤200，门牌号 |
+| `receiverAddress` | String | 否 | ≤500；不传由后端按三段 + 门牌号拼接 |
+| `remark` | String | 否 | ≤500 |
+
+### 18.4 `AuctionOrderStatusRequest`（`AUC-07` 入参）
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `status` | String | **是** | 目标状态：`S` 发货 / `D` 完成 / `X` 取消（`^[SDX]$`） |
+| `remark` | String | 否 | ≤255；非空时以 `[时间] 状态：备注` 追加到订单备注 |
+
+### 18.5 接口详情
+
+#### AUC-01 `GET /api/auction-orders/page` 分页查询拍卖订单
+
+- 权限：登录用户。
+- 入参：`AuctionOrderQuery`（§18.2），query string 绑定。
+- 出参：`PageResult<AuctionOrderVO>`。
+- 说明：按成交时间倒序、再按 id 倒序；`endDate` 按次日零点前比较，包含当天最后一刻的单；列表与详情均按权限填好 `canEdit / canCancel / canDelete / nextStatus / nextStatusText`。
+
+#### AUC-02 `GET /api/auction-orders/summary` 拍卖订单统计
+
+- 权限：登录用户。
+- 出参：`AuctionSummaryVO`：
+
+```json
+{ "total": 4, "pendingShip": 1, "finishedCount": 1, "totalAmount": 1999.00 }
+```
+
+| 字段 | 说明 |
+|---|---|
+| `total` | 拍卖单总数（未删除） |
+| `pendingShip` | 待发货（`P`）单数 |
+| `finishedCount` | 已完成（`D`）单数 |
+| `totalAmount` | 累计成交额（状态 `P / S / D` 的 `total_amount` 合计，不含已取消） |
+
+- 说明：统计口径为全量未删除拍卖单，不随列表筛选条件变化。
+
+#### AUC-03 `GET /api/auction-orders/dicts` 拍卖订单字典
+
+- 权限：登录用户。
+- 出参：`Map`，固定两个键：
+
+```json
+{
+  "statuses": { "P": "待发货", "S": "已发货", "D": "已完成", "X": "已取消" },
+  "conditions": { "MISB": "全新未拆", "OPENED": "已拆未摆", "DISPLAYED": "已摆无盒", "DAMAGED": "有损 / 缺件" }
+}
+```
+
+#### AUC-04 `GET /api/auction-orders/{id}` 拍卖订单详情
+
+- 权限：登录用户。
+- 出参：`AuctionOrderVO`。不存在或已删除返回 `1001`「拍卖订单不存在或已删除」。
+
+#### AUC-05 `POST /api/auction-orders` 新增拍卖订单
+
+- 权限：销售岗 / 主管级及以上（否则 `403`「只有销售岗或主管可以维护拍卖订单」）。
+- 入参：`AuctionOrderSaveRequest`（§18.3）。
+- 出参：`Long`（新单 id）。
+- 规则：初始状态固定 `P 待发货`；`operator` 取当前登录用户姓名；`auctionNo` 留空按 `AU + yyyyMMdd + 4 位` 生成，手填校验未删除记录内唯一；`totalAmount = price × quantity`；全新拍品强制清空成色；`customerId` 不存在返回 `1003`；`customerName` 未填时取档案姓名。
+
+```json
+{ "auctionSession": "抖音直播 · 12月20日晚场", "auctionTime": "2026-12-20 20:30:00", "productName": "初音未来 雪未来 1/7 手办", "secondHand": true, "itemCondition": "OPENED", "price": 680, "quantity": 1, "customerId": 1, "province": "上海市", "city": "市辖区", "district": "浦东新区", "addressDetail": "张江路 88 号", "remark": "盒说齐全" }
+```
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管可以维护拍卖订单 | 无写权限角色调用 |
+| 1000 | 当日拍卖单号已用尽，请手动填写拍卖单号 | 自动取号超过 9999 |
+| 1002 | 拍卖单号已存在：xxx | 手填单号与未删除记录重复 |
+| 1003 | 拍品成色不存在：xxx | `itemCondition` 非字典值 |
+| 1003 | 一口价必须大于 0 / 件数至少为 1 | 金额 / 件数越界 |
+| 1003 | 请填写买家姓名（或选择关联大客户） / 关联的大客户不存在或已被删除 | 买家信息缺失或无效 |
+| 1003 | 发货仓库不存在或已被删除 / 退货仓不能作为发货地址 | `warehouseId` 无效 |
+| 1003 | 收货地址请先选择省份，再选城市 / 收货地址请选择城市 / 收货地址请选择区 / 县 | 省市区三段不完整 |
+| 1003 | （其余 `@Valid` 校验文案） | 必填 / 长度 / 格式未过 |
+
+#### AUC-06 `PUT /api/auction-orders/{id}` 编辑拍卖订单
+
+- 权限：销售岗 / 主管级及以上（否则 `403`）。
+- 入参：路径 `id` + `AuctionOrderSaveRequest`（§18.3）。
+- 规则：**仅「待发货」可编辑**，否则 `1000`「「xxx」的拍卖订单不能编辑，只有「待发货」可以编辑」；`auctionNo` 忽略（不改单号）、状态不改；传空清空对应可空字段（成色 / 客户 / 电话 / 地址 / 备注等）；金额与成交额按入参重算。
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管可以维护拍卖订单 | 无写权限角色调用 |
+| 1000 | 「xxx」的拍卖订单不能编辑，只有「待发货」可以编辑 | 状态非 `P` |
+| 1001 | 拍卖订单不存在或已删除 | `id` 无效 |
+| 1003 | 同 `AUC-05` | 字段校验未过 |
+
+#### AUC-07 `PUT /api/auction-orders/{id}/status` 拍卖订单状态流转
+
+- 权限：销售岗 / 主管级及以上（否则 `403`）。
+- 入参：路径 `id` + `AuctionOrderStatusRequest`（§18.4）。
+- 合法流转：`P → S` 发货（写 `shipTime`）、`S → D` 完成（写 `finishTime`）、`P / S → X` 取消；其余流转返回 `1000`「拍卖订单当前是「xxx」，不能改成「xxx」」。
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管可以维护拍卖订单 | 无写权限角色调用 |
+| 1000 | 拍卖订单当前是「xxx」，不能改成「xxx」 | 不允许的流转（回退 / 原地 / 终态再流转） |
+| 1001 | 拍卖订单不存在或已删除 | `id` 无效 |
+| 1003 | 请选择目标状态 / 目标状态只能是 S、D、X | `status` 缺失或非法 |
+
+#### AUC-08 `DELETE /api/auction-orders/{id}` 删除拍卖订单
+
+- 权限：销售岗 / 主管级及以上（否则 `403`）。
+- 规则：**仅「待发货」或「已取消」可删**，否则 `1000`「「xxx」的拍卖订单不能删除：只有「待发货」或「已取消」可以删除，已履约的订单请保留对账」；逻辑删除。
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管可以维护拍卖订单 | 无写权限角色调用 |
+| 1000 | 「xxx」的拍卖订单不能删除：只有「待发货」或「已取消」可以删除，已履约的订单请保留对账 | 状态为 `S / D` |
+| 1001 | 拍卖订单不存在或已删除 | `id` 无效 |
+
+---
+
+## 19. 预售订单接口
+
+> 页面：**菜单 → 订单管理 → 预售订单**（`/order/presale/list`，列表 + 统计）、**新增预售订单**（`/order/presale/create`，独立建单 / 编辑页，`?id=` 进入编辑）。
+> 落库 `presale_order`（单表，一个预售商品一条单，不设明细表）。
+> 业务口径：预告新货预售 —— 客户先付一部分定金，货到后通知补尾款。**交期不定、不受时效影响**：表中没有任何到期 / 失效字段，也没有定时任务或按时间判断的逾期 / 自动取消逻辑，`arrivalNote` 仅为自由文本说明。
+
+### 19.0 通用约定
+
+| 项 | 约定 |
+|---|---|
+| 金额口径 | `unitPrice` 预售价（单价，>0）、`quantity` 件数（≥1）、`totalAmount = unitPrice × quantity`；`depositAmount` 定金（>0 且 **< 订单总额**，必须留尾款）、`balanceAmount = totalAmount − depositAmount`；全部由后端重算（保留 2 位小数） |
+| 状态流转 | `P 待付定金 → A 已付定金 → B 待付尾款 → D 已完成`；`P / A / B` 可取消成 `X`。单向不可回退、原地不动也拒绝（`1000`）；目标状态非法返回 `1003`「状态只能是 P、A、B、D、X」。`P → A` 写 `depositTime`、`A → B` 写 `arrivalTime`、`B → D` 写 `balanceTime` + `finishTime`、取消写 `cancelTime` + `cancelReason`（取请求 `remark`）；非空 `remark` 同时以 `[yyyy-MM-dd HH:mm] 状态：备注` 追加留痕 |
+| 交期 / 时效 | **不设时效**：没有到期日、失效时间、自动取消或逾期字段；`arrivalNote`（≤200）仅作到货说明（如「预计 2027 年 3 月到货，以实际到货为准」），状态只能人工推进 |
+| 单号 `presaleNo` | 留空生成 `PS + yyyyMMdd + 4 位流水`（取号包含已逻辑删除的记录；当日用尽 `1000`「当日预售单号已用尽，请手动填写预售单号」）；手填未删除内唯一，重复 `1002`「预售单号已存在：xxx」；**编辑忽略并保留原单号** |
+| 编辑 / 删除限制 | 「待付定金」「已付定金」「待付尾款」（`P / A / B`）可编辑（`PRS-06`），传空清空可空字段；仅「待付定金」「已取消」（`P / X`）可删除（`PRS-08`，逻辑删除），已收定金 / 已完成要留档对账不可删 |
+| 可空字段 | 建单只强制预售商品名称 + 预售时间 + 预售价 + 件数 + 定金 + 客户姓名（或关联大客户）；SKU / 到货说明 / 电话 / 仓库 / 地址 / 备注都可空 |
+| 关联大客户 / 地址 | 同 §18.0（`customerId` 可空、传了必须存在；电话未填用档案补齐；发货仓库缺省首个使用中正常仓；收货地址三段 + 门牌号由后端拼接）；编辑时不传 `warehouseId` 保持原发货仓 |
+| 权限 | 查询（`PRS-01`~`PRS-04`）对所有登录用户开放；写操作（`PRS-05`~`PRS-08`）限**销售岗（`SALES_STAFF` / `SALES_MANAGER`）或主管级及以上**，越权返回 `code=403`「只有销售岗或主管可以维护预售订单」。前端菜单「新增预售订单」与 `/order/presale/create` 路由守卫同口径 |
+| 出参操作标识 | `PresaleOrderVO` 带 `canEdit / canCancel / canDelete / nextStatus / nextStatusText`，由后端按「当前用户有写权限且状态允许」算好（`nextStatusText`：`A` → 确认收定金、`B` → 确认到货、`D` → 确认收尾款），前端据此渲染列表操作栏 |
+
+### 19.1 `PresaleOrderVO`（预售订单）
+
+```json
+{
+  "id": 1,
+  "presaleNo": "PS202612190001",
+  "presaleTime": "2026-12-19T18:00:00",
+  "productId": null,
+  "productName": "初音未来 2027 春季交响乐 1/7 手办",
+  "productCode": null,
+  "quantity": 1,
+  "unitPrice": 1099.00,
+  "totalAmount": 1099.00,
+  "depositAmount": 300.00,
+  "balanceAmount": 799.00,
+  "arrivalNote": "预计 2027 年 3 月到货，以实际到货为准",
+  "customerId": 1,
+  "customerName": "沈亦舟",
+  "customerPhone": "13800138001",
+  "warehouseId": 1,
+  "warehouseName": "上海库",
+  "warehouseAddress": "上海市浦东新区新川路180号",
+  "province": "上海市",
+  "city": "市辖区",
+  "district": "浦东新区",
+  "addressDetail": "张江路 88 号",
+  "receiverAddress": "上海市 浦东新区 张江路 88 号",
+  "status": "P",
+  "statusText": "待付定金",
+  "depositTime": null,
+  "arrivalTime": null,
+  "balanceTime": null,
+  "finishTime": null,
+  "cancelTime": null,
+  "cancelReason": null,
+  "operator": "系统管理员",
+  "remark": null,
+  "createTime": "2026-12-19T18:00:00",
+  "updateTime": "2026-12-19T18:00:00",
+  "canEdit": true,
+  "canCancel": true,
+  "canDelete": true,
+  "nextStatus": "A",
+  "nextStatusText": "确认收定金"
+}
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | Long | 主键 |
+| `presaleNo` | String | 预售单号 `PS + yyyyMMdd + 4 位` |
+| `presaleTime` | LocalDateTime | 预售下单时间 |
+| `productId` | Long | 关联手办商品 `figure_product.id`，可空 |
+| `productName` / `productCode` | String | 预售商品名称 / SKU 快照 |
+| `quantity` | Integer | 件数 |
+| `unitPrice` / `totalAmount` | BigDecimal | 预售价（单价）/ 订单总额（`unitPrice × quantity`） |
+| `depositAmount` / `balanceAmount` | BigDecimal | 定金 / 尾款（`totalAmount − depositAmount`） |
+| `arrivalNote` | String | 到货说明（自由文本，不设时效） |
+| `customerId` | Long | 关联大客户 `key_customer.id`，可空（散客） |
+| `customerName` / `customerPhone` | String | 客户姓名 / 电话快照 |
+| `warehouseId` / `warehouseName` / `warehouseAddress` | Long / String / String | 发货仓库 ID / 名称 / 地址 |
+| `province` / `city` / `district` / `addressDetail` | String | 收货地址三段 + 门牌号 |
+| `receiverAddress` | String | 完整收货地址（后端拼接） |
+| `status` / `statusText` | String | 状态编码（`P 待付定金 / A 已付定金 / B 待付尾款 / D 已完成 / X 已取消`）/ 中文名 |
+| `depositTime` | LocalDateTime | 收定金时间（`P → A`） |
+| `arrivalTime` | LocalDateTime | 确认到货时间（`A → B`） |
+| `balanceTime` / `finishTime` | LocalDateTime | 收尾款时间 / 完成时间（`B → D` 同时写入） |
+| `cancelTime` / `cancelReason` | LocalDateTime / String | 取消时间 / 取消原因（`→ X` 写入，原因取请求 `remark`，可空） |
+| `operator` | String | 建单人 |
+| `remark` | String | 备注（状态流转备注追加留痕） |
+| `createTime` / `updateTime` | LocalDateTime | 创建 / 更新时间 |
+| `canEdit` / `canCancel` / `canDelete` | Boolean | 当前用户可做的操作（见 §19.0） |
+| `nextStatus` / `nextStatusText` | String | 下一步状态与动作文案（`P` → `A` 确认收定金，`A` → `B` 确认到货，`B` → `D` 确认收尾款，终态为 `null`） |
+
+### 19.2 `PresaleOrderQuery`（`PRS-01` 查询入参）
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `page` | Integer | 否 | 页码，默认 `1` |
+| `size` | Integer | 否 | 每页条数，默认 `10`（≤100） |
+| `keyword` | String | 否 | 模糊匹配：预售单号 / 商品名称 / 客户姓名 / 客户电话 |
+| `status` | String | 否 | 状态过滤：`P / A / B / D / X`（`^$|^[PABDX]$`），留空查全部 |
+| `startDate` / `endDate` | LocalDate | 否 | **预售日期**区间（含当天，`yyyy-MM-dd`，按 `presale_time` 比较） |
+
+### 19.3 `PresaleOrderSaveRequest`（`PRS-05` / `PRS-06` 入参）
+
+| 字段 | 类型 | 必填 | 校验 / 说明 |
+|---|---|---|---|
+| `presaleNo` | String | 否 | ≤40；新增留空自动生成，手填校验未删除内唯一；**编辑忽略** |
+| `presaleTime` | LocalDateTime | **是** | `@NotNull`，格式 `yyyy-MM-dd HH:mm:ss` |
+| `productId` | Long | 否 | 关联商品 ID（不校验存在） |
+| `productName` | String | **是** | `@NotBlank` ≤200 |
+| `productCode` | String | 否 | ≤50 |
+| `quantity` | Integer | **是** | `@NotNull @Min(1)` |
+| `unitPrice` | BigDecimal | **是** | `@NotNull @DecimalMin("0.01")`，≤10 位整数 2 位小数；≤0 返回 `1003`「预售价必须大于 0」 |
+| `depositAmount` | BigDecimal | **是** | `@NotNull @DecimalMin("0.01")`；≤0 返回 `1003`「定金必须大于 0」；≥ 订单总额返回 `1003`「定金必须小于订单总额（需留尾款）」 |
+| `arrivalNote` | String | 否 | ≤200；仅到货说明文本，不参与任何时效判断 |
+| `customerId` | Long | 否 | 关联大客户 ID，传了必须存在（`1003`） |
+| `customerName` | String | 条件 | ≤80；未填且关联大客户时取档案姓名，否则 `1003`「请填写客户姓名（或选择关联大客户）」 |
+| `customerPhone` | String | 否 | ≤30；`^$|^[0-9+\-\s]{6,30}$` |
+| `warehouseId` | Long | 否 | 发货仓库；不传新增默认首个使用中正常仓、编辑保持原值 |
+| `province` / `city` / `district` | String | 否 | ≤50；三段需按顺序成对出现，否则 `1003` |
+| `addressDetail` | String | 否 | ≤200，门牌号 |
+| `receiverAddress` | String | 否 | ≤500；不传由后端拼接 |
+| `remark` | String | 否 | ≤500 |
+
+### 19.4 `PresaleOrderStatusRequest`（`PRS-07` 入参）
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `status` | String | **是** | 目标状态：`A` 确认收定金 / `B` 确认到货 / `D` 确认收尾款 / `X` 取消（`^[ABDX]$`） |
+| `remark` | String | 否 | ≤255；取消时同时记为 `cancelReason`；非空时以 `[时间] 状态：备注` 追加到备注 |
+
+### 19.5 接口详情
+
+#### PRS-01 `GET /api/presale-orders/page` 分页查询预售订单
+
+- 权限：登录用户。
+- 入参：`PresaleOrderQuery`（§19.2），query string 绑定。
+- 出参：`PageResult<PresaleOrderVO>`。
+- 说明：按预售时间倒序、再按 id 倒序；`endDate` 按次日零点前比较；列表与详情均按权限填好 `canEdit / canCancel / canDelete / nextStatus / nextStatusText`。
+
+#### PRS-02 `GET /api/presale-orders/summary` 预售订单统计
+
+- 权限：登录用户。
+- 出参：`PresaleSummaryVO`：
+
+```json
+{
+  "total": 5,
+  "pendingDeposit": 1,
+  "depositPaid": 1,
+  "pendingBalance": 1,
+  "finishedCount": 1,
+  "depositReceived": 800.00,
+  "balancePending": 1598.00,
+  "finishedAmount": 799.00
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `total` | 预售单总数（未删除） |
+| `pendingDeposit` / `depositPaid` / `pendingBalance` | 待付定金（`P`）/ 已付定金（`A`）/ 待付尾款（`B`）单数 |
+| `finishedCount` | 已完成（`D`）单数 |
+| `depositReceived` | 已收定金合计（状态 `A / B / D` 的 `deposit_amount`，已取消不计） |
+| `balancePending` | 待收尾款合计（状态 `A / B` 的 `balance_amount`，定金已收但尾款未收） |
+| `finishedAmount` | 已完成成交额（状态 `D` 的 `total_amount`） |
+
+- 说明：统计口径为全量未删除预售单，不随列表筛选条件变化。
+
+#### PRS-03 `GET /api/presale-orders/dicts` 预售订单字典
+
+- 权限：登录用户。
+- 出参：`Map`，固定一个键：
+
+```json
+{
+  "statuses": { "P": "待付定金", "A": "已付定金", "B": "待付尾款", "D": "已完成", "X": "已取消" }
+}
+```
+
+#### PRS-04 `GET /api/presale-orders/{id}` 预售订单详情
+
+- 权限：登录用户。
+- 出参：`PresaleOrderVO`。不存在或已删除返回 `1001`「预售订单不存在或已删除」。
+
+#### PRS-05 `POST /api/presale-orders` 新增预售订单
+
+- 权限：销售岗 / 主管级及以上（否则 `403`「只有销售岗或主管可以维护预售订单」）。
+- 入参：`PresaleOrderSaveRequest`（§19.3）。
+- 出参：`Long`（新单 id）。
+- 规则：初始状态固定 `P 待付定金`；`operator` 取当前登录用户姓名；`presaleNo` 留空按 `PS + yyyyMMdd + 4 位` 生成，手填校验未删除内唯一；`totalAmount = unitPrice × quantity`、`balanceAmount = totalAmount − depositAmount`；定金必须大于 0 且小于订单总额。
+
+```json
+{ "presaleTime": "2026-12-19 18:00:00", "productName": "初音未来 2027 春季交响乐 1/7 手办", "quantity": 1, "unitPrice": 1099, "depositAmount": 300, "arrivalNote": "预计 2027 年 3 月到货，以实际到货为准", "customerId": 1, "remark": "到货后微信通知补尾款" }
+```
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管可以维护预售订单 | 无写权限角色调用 |
+| 1000 | 当日预售单号已用尽，请手动填写预售单号 | 自动取号超过 9999 |
+| 1002 | 预售单号已存在：xxx | 手填单号与未删除记录重复 |
+| 1003 | 预售价必须大于 0 / 件数至少为 1 | 价格 / 件数越界 |
+| 1003 | 定金必须大于 0 / 定金必须小于订单总额（需留尾款） | 定金越界 |
+| 1003 | 请填写客户姓名（或选择关联大客户） / 关联的大客户不存在或已被删除 | 客户信息缺失或无效 |
+| 1003 | 发货仓库不存在或已被删除 / 退货仓不能作为发货地址 | `warehouseId` 无效 |
+| 1003 | 收货地址请先选择省份，再选城市 / 收货地址请选择城市 / 收货地址请选择区 / 县 | 省市区三段不完整 |
+| 1003 | （其余 `@Valid` 校验文案） | 必填 / 长度 / 格式未过 |
+
+#### PRS-06 `PUT /api/presale-orders/{id}` 编辑预售订单
+
+- 权限：销售岗 / 主管级及以上（否则 `403`）。
+- 入参：路径 `id` + `PresaleOrderSaveRequest`（§19.3）。
+- 规则：**仅「待付定金」「已付定金」「待付尾款」可编辑**，否则 `1000`「「xxx」的预售订单不能编辑，只有「待付定金」「已付定金」「待付尾款」可以编辑」；`presaleNo` 忽略（不改单号）、状态与各时间节点不改；传空清空可空字段；金额按入参重算。
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管可以维护预售订单 | 无写权限角色调用 |
+| 1000 | 「xxx」的预售订单不能编辑，只有「待付定金」「已付定金」「待付尾款」可以编辑 | 状态为 `D / X` |
+| 1001 | 预售订单不存在或已删除 | `id` 无效 |
+| 1003 | 同 `PRS-05` | 字段校验未过 |
+
+#### PRS-07 `PUT /api/presale-orders/{id}/status` 预售订单状态流转
+
+- 权限：销售岗 / 主管级及以上（否则 `403`）。
+- 入参：路径 `id` + `PresaleOrderStatusRequest`（§19.4）。
+- 合法流转：`P → A` 确认收定金（写 `depositTime`）、`A → B` 确认到货（写 `arrivalTime`，进入待付尾款）、`B → D` 确认收尾款（写 `balanceTime` + `finishTime`）、`P / A / B → X` 取消（写 `cancelTime` + `cancelReason`）；其余流转返回 `1000`「预售订单当前是「xxx」，不能改成「xxx」」。
+- 说明：交期不定、不设时效，状态只能由人工推进；系统不会自动取消或标记逾期。
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管可以维护预售订单 | 无写权限角色调用 |
+| 1000 | 预售订单当前是「xxx」，不能改成「xxx」 | 不允许的流转（回退 / 原地 / 终态再流转） |
+| 1001 | 预售订单不存在或已删除 | `id` 无效 |
+| 1003 | 请选择目标状态 / 目标状态只能是 A、B、D、X | `status` 缺失或非法 |
+
+#### PRS-08 `DELETE /api/presale-orders/{id}` 删除预售订单
+
+- 权限：销售岗 / 主管级及以上（否则 `403`）。
+- 规则：**仅「待付定金」或「已取消」可删**，否则 `1000`「「xxx」的预售订单不能删除：只有「待付定金」或「已取消」可以删除，已收定金 / 已完成的订单请保留对账」；逻辑删除。
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管可以维护预售订单 | 无写权限角色调用 |
+| 1000 | 「xxx」的预售订单不能删除：只有「待付定金」或「已取消」可以删除，已收定金 / 已完成的订单请保留对账 | 状态为 `A / B / D` |
+| 1001 | 预售订单不存在或已删除 | `id` 无效 |
+
+---
+
+## 20. 变更记录
 
 | 版本 | 日期 | 变更类型 | 涉及接口 | 内容 |
 |---|---|---|---|---|
@@ -5055,6 +7172,20 @@ GET /api/todo/page?page=1&size=20&startDate=2026-11-01&endDate=2026-11-30&status
 
 | v2.15 | 2026-11-21 | 变更 | INB-01~INB-06 / STK-04 / §9 / §9.3 | **出入库单支持一单多货架**：`inbound_item` 新增 `shelf_id`（+ `idx_shelf_id`），货架从「整单一个」下沉到「明细行各一个」。起因是库存唯一键为 `(product_id, warehouse_id, shelf_id)`，同一款手办常散在多层货架上，而一张单只能挂一个货架，导致「2 件在 01-4、6 件在 01-3」的货根本无法出库。①明细判重键由 `productId` 改为 `productId + shelfId`：**同一货架**上的同一款手办只能一行，**同款不同货架**是合法两行；②`InboundItemRequest` / `InboundItemVO` 增 `shelfId` / `shelfCode`；`InboundOrderVO.shelfId` 改为「整单同货架才有值、多货架为 `null`」，新增 `shelfCount`（涉及几个货架），`shelfCode` 在多货架时返回「`01-3 等 2 个货架`」；③`inbound_order.shelf_id` 退化为快照字段（整单同货架写值、多货架写 `NULL`），入库确认 / 作废、出库扣减 / 回退、转储台账全部改为逐行按 `productId + warehouseId + 行 shelfId` 定位库存，出库不足的报错也带上具体货架（「在货架 01-4 只有 2 件」）；④出库表单顺序改为「选仓库 → 选手办（按仓库聚合成『N 个货架 · 共 M 件』）→ 选这款手办实际有货的货架」，消除同一款手办在货架下拉里重复成「2 件」「6 件」两条的问题；入库表单同样在明细行内选货架，可一次把货分摊到多层；⑤`STK-04` 明确「不传 `shelfId` = 返回该仓库全部货架的库存行」（原文档写「未指定货架那一层」，与实现不符）。不新增接口，接口总数仍 149 |
 | v2.16 | 2026-11-28 | 变更 | PRO-01 / PRO-03 / PRO-04 / §3.6 | **SKU 收敛为系统唯一标识 + 新增条形码**：①`code` 语义从「可选货号」改为「SKU 唯一编码」—— 新增商品留空时由后端 `SkuCodeGenerator` 生成 `FP` + 6 位流水（`FP000001` 起），取号 SQL 用原生 `MAX(CAST(SUBSTRING(code,3) AS UNSIGNED))` **把逻辑删除的记录也计入**（`uk_code` 是物理唯一索引，跳过已删记录会取到重复号）；编辑时留空**沿用库中原值**，避免唯一标识被清空；手填仍受 `uk_code` 约束，重复报 `1002 SKU 已存在`（原「货号已存在」文案同步改）。②`figure_product` 新增 `barcode varchar(50)` + `idx_barcode`，可空、**不设唯一**（同品类的不同商品可共用同一个码）；`FigureProductSaveRequest` / `FigureProductVO` / `FigureProductQuery` 同步增字段，`PRO-01` 支持按 `barcode` 模糊查询（便于扫码枪直接检索），编辑传空可清空（实体 `FieldStrategy.ALWAYS`）。③历史 `code IS NULL` 的商品由新增的 `ProductSkuBackfillRunner` 在启动时补齐，幂等，且不受 `app.init-product.enabled` 开关影响。不新增接口，接口总数仍 149 |
+| v2.17 | 2026-11-29 | 变更（配置） | §1.1 | **CORS 白名单由精确源改为通配模式，放行局域网访问**：`CorsConfig` 从 `allowedOrigins` 改为 `allowedOriginPatterns`，配置项 `app.cors.allowed-origins` 更名 `app.cors.allowed-origin-patterns`（可用环境变量 `APP_CORS_ALLOWED_ORIGIN_PATTERNS` 覆盖）。起因：浏览器对**同源 POST 也会带 `Origin` 头**，Vite 的 `/api` 代理会原样转给 8080，用电脑 IP（`http://192.168.x.x:5173`）打开前端时 Origin 就是该 IP，精确白名单让 Spring 直接返回 HTTP 403 `Invalid CORS request`，表现为「页面能打开，但登录请求一直 403」。现在默认放行 `localhost` / `127.0.0.1` / `192.168.*` / `10.*` / `172.*` 的**任意端口**（5173 被占用时 Vite 会顺延到 5174/5175，端口写死同样会 403）；生产用环境变量收窄为正式域名。接口、入参、出参均无变化，总数仍 149 |
+| v2.18 | 2026-12-01 | 新增 | ORD-01~ORD-08 / §2 / §14 | **新增「销售订单（全渠道）」模块**：订单管理 → 所有订单 由占位页改为可用功能，落库 `sales_order` + `sales_order_item`（新表，`db/schema.sql` 已含建表段与增量说明）。①渠道覆盖拼多多 / 抖音直播 / 微信小程序 / 淘宝天猫 / 京东 / 小红书 / 微信私域 / 线下门店 / 其他，存编码不存中文名（`SalesChannel`）；②订单主表存单号、渠道、状态、客户、收货地址、下单时间、件数、商品金额、运费、优惠、实付、发货/完成时间、经办人、备注；明细存「商品快照 + 单价 + 件数 + 小计」，`product_id` 可空（渠道独有款未建档可只填名称）；③金额一律后端重算：`itemAmount = Σ(单价×件数)`，`payAmount = 商品 + 运费 − 优惠`（不足 0 收口为 0），前端只显示；④状态机 `P 待发货 → S 已发货 → D 已完成`，`P/S` 可取消成 `X`，单向不可回退，仅「待发货」可编辑明细、「待发货」与「已取消」可删除；⑤权限：查询对所有登录用户开放，写操作限销售岗（`SALES_STAFF` / `SALES_MANAGER`）或主管级及以上；⑥单号留空生成 `SO + yyyyMMdd + 4 位`，手填要求同渠道内唯一（不设库唯一索引，避免不同渠道原始单号撞车）；⑦新增 `app.init-sales-order` 演示数据开关（订单表为空时写 6 条，覆盖 6 个渠道与 4 种状态）。接口总数 149 → 157 |
+| v2.19 | 2026-12-10 | 新增 | ORD-09 / CUS-01~CUS-08 / §2 / §10.12~§10.15 / §14 | **新增「大客户目录维护」模块**，目录维护 → 大客户目录维护 由占位页改为可用功能，落库新表 `key_customer`，并给 `sales_order` 增加可空列 `customer_id`（`db/schema.sql` 已含建表段与 v2.19 增量说明）。①档案字段：姓名（未删除内唯一）、手机号（未删除内不可与他人重复）、生日（含年份）、省市区、常用地址、备注、维护状态；②生日由后端算好三个值下发：`birthdayText`（MM-dd，不露年份）、`age`（年龄）、`daysToBirthday`（0 = 今天），`birthdaySoon` 标记 7 天内，列表据此标红备礼；`sortBy=birthdayAsc` 排的是「谁的生日先到」而非月份，跨年正确；③**不做删除**：客户成过交即与订单绑定，删档案会让购买记录断链，用 `status=0 停止维护` 代替 —— 档案与历史单保留，仅退出生日提醒与录单下拉；④成交汇总（笔数 / 累计实付 / 最近成交）由一条 GROUP BY 按页批量取回，口径剔除已取消与已删除订单；⑤新增 ORD-09 `GET /api/orders/purchase-history/{customerId}`，一次返回汇总 + 订单 + 每单明细（上限 200 笔），汇总不含已取消但列表保留并标注；⑥录单弹窗新增「关联大客户」下拉（远程搜索维护中客户，选中回填姓名电话），`customerName` / `customerPhone` 未填时由档案补齐；⑦权限：查询对所有登录用户开放（客户资料是全公司共用的经营信息，未做字段脱敏），新增 / 编辑限销售岗或主管级及以上，停止维护限主管级及以上；⑧新增 `app.init-key-customer` 演示开关（表空时写 7 条客户，含 1 条停止维护、1 条未填生日，并按手机号回填历史订单的 `customer_id`，只补空值、不改订单姓名快照）。接口总数 157 → 166 |
+| v2.20 | 2026-12-10 | 变更 | ORD-01~ORD-06 / §14.1 / §14.2 | **销售订单收货地址改为「省市区三级联动 + 门牌号」**（订单管理 → 所有订单 → 新增订单）。①`sales_order` 新增 `province` / `city` / `district` / `address_detail` 四列，`receiver_address` 由 `varchar(255)` 放宽到 `varchar(500)`（`db/schema.sql` 已改建表段并补 v2.20 增量说明，**老库需执行一次 ALTER**）；②三段单独存是为了按省统计运费、对接物流面单、改地址回填联动框，不必再解析字符串；③完整地址仍由**后端**拼（单空格分隔，跳过 `市辖区` / `县` / `省直辖县级行政区划` 这类占位市级节点），`receiverAddress` 继续作为列表 / 详情 / 面单 / 导出的唯一读口；④入参兼容两路：传三段 + 门牌号则重拼，三段都不传则 `addressDetail` / `receiverAddress` 原样保存（老前端与接口直传不受影响）；有市无省、有区无市返回 `1003`，拼接超 500 字返回 `1003` 不静默截断；⑤出参 `SalesOrderVO` 增加三段 + 门牌号，前端编辑老订单时从 `receiverAddress` 反解，拆不出来则整串放门牌号（不丢字）；⑥区划数据放前端静态资源 `front/public/area/pca-code.json`（34 省级 / 369 市级 / 3450 区县，含港澳台），换区划只换 JSON 不改代码；接口数量不变（166） |
+| v2.21 | 2026-12-16 | 变更 | ORD-01~ORD-06 / §14.1 / §14.2 | **订单新增「发货地址」（发货仓库）**（订单管理 → 所有订单 → 新增 / 编辑订单）。①`sales_order` 新增可空列 `warehouse_id` + 索引 `idx_warehouse_id`（`db/schema.sql` 已改建表段并补 v2.21 增量说明，**老库需执行一次 ALTER**；本地库已执行并把在库订单回填为上海库）；②发货地址不存文本，只存 `warehouse.id`：以后新增仓库在「仓库设置」里建好（使用中 + 正常仓）即可在下拉里直接选，不用改表改代码；③`warehouseId` 可不传：**新增**默认取首个「使用中 + 正常仓」（按 `sort_no` 升序，当前即上海库），**编辑**不传保持原值；退货仓（`is_return='Y'`）或不存在均返回 `1003`；④出参 `SalesOrderVO` 增加 `warehouseId` / `warehouseName` / `warehouseAddress`（列表 / 详情按页批量补齐仓库名称与地址，无 N+1）；⑤前端新增订单弹窗增加「发货地址」下拉（默认上海库并显示仓库地址），详情抽屉显示发货地址；同时把原收货地址预览文案从「发货地址」改为「收货地址预览」，避免与发货地址混淆；⑥弹窗「商品明细 → 关联商品」由远程搜索改为**本地下拉选择 + 输入筛选**（一次性拉启用商品，最多 500 条；输入名称或 SKU 都能筛，选中自动带出名称与 SKU）；接口数量不变（166） |
+| v2.22 | 2026-12-19 | 新增 | REC-01~REC-08 / §2 / §13.30~13.31 / §15 | **新增「回收系统」（二手商品回收）**：在左侧菜单「订单管理」下方新增一级目录「回收系统」，含「二手商品回收」列表页（`/recycle/list`）与「新增回收单」独立建单页（`/recycle/create`，`?id=` 进入编辑）；落库 `recycle_order` 表（单表，23 列，`db/schema.sql` 已含建表段与 v2.22 增量说明）。①业务流程：客户同意把闲置手办卖回工作室 → 建单（`P 待收货`）→ 客户寄货到工作室 → 确认收货（`R 待验货`）→ 验货通过按最终收购价收购打款（`D 已收购`）或验货不通过退回（`J 已退回`）；待收货阶段客户反悔可取消（`X 已取消`），**仅已取消可删除**；二次上架 / 拍卖不在本系统内；②状态机 `RecycleStatus`：`P → R / X`、`R → D / J`，单向不可回退、原地不动也拒绝；`R → D` 必填 `payAmount` 并写 `purchasedTime` / `payTime`，`R → J` 必填 `rejectReason`，`P → R` 写 `receivedTime`；③成色枚举 `RecycleItemCondition`：`MISB 全新未拆 / OPENED 已拆未摆 / DISPLAYED 已摆无盒 / DAMAGED 有损缺件`，可空；④单号留空生成 `RC + yyyyMMdd + 4 位`（取号含已删除记录防重），手填校验未删除记录内唯一（重复 `1002`）；编辑忽略 `recycleNo`、仅 `P` 可编辑、传空清空可选项；⑤关联大客户 `customerId` 可空（散客也能收），传了必须存在（`1003`），电话未填时用档案补齐，姓名 / 电话为建单快照；⑥权限：查询对所有登录用户开放，写操作限销售岗（`SALES_STAFF` / `SALES_MANAGER`）或主管级及以上（越权 `403`），菜单「新增回收单」与 `/recycle/create` 路由守卫同口径；⑦出参 `RecycleOrderVO` 带 `canEdit / canReceive / canInspect / canCancel / canDelete`；列表页含统计卡（总数 / 待收货 / 待验货 / 已收购单数 / 累计打款金额）、状态 / 成色 / 关键字 / 建单日期筛选与三种排序；⑧新增 `RecycleOrderDataInitializer`（`@Order(75)`，表空时写 5 条演示单覆盖 5 种状态，开关 `app.init-recycle-order.enabled`）；接口总数 166 → 174 |
+| v2.23 | 2026-12-20 | 新增 | PRE-01~PRE-08 / PPO-01~PPO-08 / §2 / §13.32~13.33 / §16 | **新增「储值卡充值」一级目录**：排在「回收系统」下方，含 4 个页面 —— 储值卡模板列表（`/prepaid/template/list`）、新增储值卡模板（`/prepaid/template/create`，`?id=` 进入编辑）、储值卡购买记录（`/prepaid/order/list`）、客户购买储值卡（`/prepaid/order/create`）；落库新表 `prepaid_card_template`（模板）与 `prepaid_card_order`（售卡订单，一张卡一条记录），`db/schema.sql` 已含建表段与 v2.23 增量说明（老库需建这两张表）。①充值档位：`payAmount` 充值（实付）>0、`bonusAmount` 赠送 ≥0、`totalAmount = 两者之和` 由后端算好下发（如充 500 送 100 到账 600），模板名称未删除内唯一（重复 `1002`）；②有效期：`validityMonths` 固定 `1~600` 个月，或 `null` = **长期有效**（不受时间限制、无到期日）；售卡时 `expireTime = buyTime.plusMonths(validityMonths)`，长期为 `null`；③延期规则：模板 `extendMonths` `0~120`（`0` = 不支持，长期模板必须为 0，否则 `1003`），**每张售出的卡限申请一次**；延期时未到期从原到期日顺延、已过期从当前时间顺延 `extendMonths` 个月并写 `extended=1 / extendTime`，已作废 / 长期 / 不可延期 / 已延期过均返回 `1000`；④售卡：`PPO-05` 生成 `orderNo = PC+yyyyMMdd+4 位` 与 `cardNo = CD+yyyyMMdd+4 位`（取号含已删除记录），把模板名称 / 金额 / 有效期 / 可延期月数拍**快照**进订单，之后改模板或停用不影响已售出的卡；只能选启用中模板（否则 `1003`）；关联大客户 `customerId` 可空、传了必须存在（`1003`），电话未填用档案补齐；⑤状态：落库 `status` 只有 `A 生效 / C 已作废`，出参 `displayStatus` 由 `status + expireTime + 当前时间` 推导为 `A 生效中 / E 已过期 / L 长期有效 / C 已作废`（无定时任务），列表筛选 `status` 直接用显示状态 `A/E/L/C` 与展示同口径；⑥作废（`PPO-07`，原因选填、body 可省略，重复作废 `1000`，不可恢复）与删除（`PPO-08` 仅已作废可删，逻辑删除）；订单不提供编辑；已有未删除售卡记录的模板不能删（`1000`，可改为停用，逻辑删除后名称可复用）；⑦出参操作标识：`PrepaidTemplateVO` 带 `usedCount / canEdit / canToggle / canDelete`；`PrepaidOrderVO` 带 `displayStatus / expired / daysLeft / canExtend / canCancel / canDelete`；模板列表 4 个统计卡（总数 / 启用 / 停用 / 长期有效）、2 个筛选项（关键字 / 状态）+ 3 种排序；购买记录 5 个统计卡（总数 / 生效中 / 已过期 / 长期有效 / 累计实收）、关键字 / 显示状态 / 模板（含停用，`PRE-03&includeDisabled=true`）/ 购买日期区间筛选 + 3 种排序；⑧权限：查询对所有登录用户开放；模板维护（新增 / 编辑 / 启停 / 删除）限主管级及以上（`403`），售卡 / 延期 / 作废 / 删除限销售岗（`SALES_STAFF` / `SALES_MANAGER`）或主管级及以上（`403`），菜单「新增储值卡模板」「客户购买储值卡」、路由守卫与按钮显隐同口径；⑨新增 `PrepaidCardDataInitializer`（`@Order(80)`，`app.init-prepaid-card.enabled`，默认开启；模板表空时写 4 个档位、订单表空时写 5 条售卡单覆盖已过期 / 已延期 / 生效中 / 长期 / 已作废）。接口总数 174 → 190 |
+| v2.24 | 2026-12-20 | 变更 | STK-01 / STK-03 / §9.4 | **手办列表新增「在库时间」列**：`StockVO` 与 `StockLocationVO` 新增 `inStockDays`（Integer，今天 − 最近入库日期 的自然日差，最小 0，入库时间为空为 `null`），由后端统一算好下发，前端展示「N 天」并按 <30 天绿 / 30~89 天黄 / ≥90 天红着色（仅展示、不落库、无定时任务）；`STK-01` 新增排序值 `OLDEST`（在库最久优先，`lastInboundTime` 升序、无入库时间排最后），页面排序下拉新增「在库最久↓」；库位明细抽屉在「最近入库」下方同时显示「在库 N 天」；不新增接口、不改表结构，接口总数仍 190 |
+| v2.25 | 2026-12-20 | 新增 + 改名 | PRE-01~PRE-08 / PPO-01~PPO-08 / PPA-01~PPA-07 / §2 / §13.33~13.35 / §16 | **「预售充值卡」统一更名为「储值卡充值」**（页面 / 菜单 / 接口说明 / 字段文案 / 错误提示全部由「预售卡」改为「储值卡」；接口路径 `/api/prepaid/**` 与表名不变）。①**新增「储值卡售后」页面**（`/prepaid/aftersale`，一级目录第 5 个页面），落库新表 `prepaid_card_flow`（消费扣款 C / 退货回退 T / 退卡结算 F 流水），`prepaid_card_order` 新增 `consumed_amount / returned_amount / refund_type / refund_amount / refund_time / refund_reason / refund_operator` 七列，`status` 新增 `R 已退卡`（`db/schema.sql` 已补建表段与 v2.25 增量说明，老库需执行 ALTER + CREATE TABLE）；②**消费登记** `PPA-05`：按到账面额从余额扣减（含赠送），金额 ≤ 当前余额，生效可用卡才能登记；**退货回退** `PPA-06`：金额 ≤ 已消费未回退金额，退货把消费金额回补卡内（`returned_amount` 累加）；业务时间不早于购卡、不晚于当前；③**退卡口径**（`PrepaidRefundCalculator`，列表 / 试算 / 结算共用）：未消费（净消费 = 0）全额退实付 `payAmount`；已消费按折扣率 `payAmount ÷ totalAmount`（如充 200 送 50 → 8 折）退「剩余余额（到账 − 已消费 + 退货回退）× 折扣率」（保留 2 位）；消费已全部退货回退则回到全额退；已过期 / 已作废 / 已退卡 / 余额为 0 不可退卡（`1000`）；④**退卡试算** `PPA-03` 返回实付 / 赠送 / 到账 / 已消费 / 退货回退 / 净消费 / 剩余余额 / 折扣 / 退卡方式 / 应退金额 / 计算过程与不可退原因；**办理退卡** `PPA-07` 按同一口径重算并落库 `status = R` + `refund_*` + F 流水，退卡为终态（不可作废 / 延期 / 删除 / 重复退卡）；⑤查询（列表 / 统计 / 试算 / 流水）对所有登录用户开放，消费登记 / 退货回退 / 退卡限销售岗或主管级及以上（`403`），菜单「储值卡售后」与 `/prepaid/aftersale` 路由守卫同口径；⑥`PrepaidOrderVO` 新增消费 / 余额 / 折扣 / 应退 / 退卡记录字段与 `canConsume / canRollback / canRefund / refundBlockReason`，购买记录 `PPO-01/02` 同步支持 `status=R` 与已退卡 / 累计退卡金额统计；⑦`PrepaidCardDataInitializer` 补充售后演示（苏晚棠消费 80、退货回退 20；温以宁消费 200）；接口总数 190 → 197 |
+| v2.26 | 2026-12-20 | 变更 | SYS-01 / 部署 | **新增 dev / test / prod 三套环境与发布脚本**：`SYS-01` 健康检查出参新增 `env`（`dev` / `test` / `prod`，来自 `application.yml` 的 `app.env`，由 `deploy/env/<env>.env` 的 `APP_ENV` 注入；旧调用方忽略即可，兼容）。新增 `application-test.yml`，完善 `application-prod.yml`（端口 8081 / 8082、独立上传目录与日志、生产关闭 Swagger 与演示数据初始化）；前端构建按环境注入 `VITE_APP_ENV` / `VITE_APP_ENV_LABEL`，登录页与顶栏显示「测试环境 / 生产环境」徽标；`deploy/` 提供 build / deploy / start / stop / status / init-db / smoke / serve（静态托管 + `/api`、`/uploads` 反向代理）。不新增接口，接口总数仍 197 |
+| v2.27 | 2026-12-20 | 新增 | DSH-01 / §2 / §17 | **数据概览由写死的演示数据改为读库实时聚合**：新增 `GET /api/dashboard/overview`（`DSH-01`），一次返回首屏全部区块 —— ①顶部 4 张核心指标（在库件数 / 款数 / 成本、今日入库件数 / 单数、待发货单数 / 金额、本月订单数 / 件数 / 销售额，销售额与订单数排除已取消单）；②运营速览 6 项（待入库草稿单、待处理回收单、有效储值卡张数与到账余额、维护中大客户、在售商品）；③近 N 天出入库趋势（`days` 默认 30、`1~365`，已完成单且排除转储调拨，连续日期补 0）；④库存分布（按品牌 / 按仓库两套，有货行按件数降序，缺失归「未填写品牌」/「未分配仓库」）；⑤最新入库记录 6 条（含明细款数与商品摘要）；⑥最新销售订单 6 条（含已取消单，渠道 / 状态文案由后端填好）。数据全部由 `DashboardMapper` 只读 SQL 实时聚合，不缓存、不建统计表；权限限管理员 / 总经理 / 销售主管（其余角色 `403`「只有管理员、总经理或销售主管可以查看数据概览」，前端菜单与路由守卫同口径）。前端 `Dashboard.vue` 重写为与项目一致的白卡片风格（4 KPI + 6 项可跳转运营速览 + ECharts 趋势折线与品牌 / 仓库环形图 + 最新入库 / 最新销售订单两张表，含更新时间、刷新、加载失败重试与响应式布局）。接口总数 197 → 198 |
+| v2.28 | 2026-12-20 | 变更（仅前端命名） | ——（仅页面命名，接口不变） | **订单管理菜单下的独立录单页「新增订单」更名为「创建常规销售订单」**：左侧菜单项、路由 `meta.title`（浏览器标签 / 标签页 / 面包屑「订单管理 / 创建常规销售订单」）、页面标题、无权限提示「没有创建常规销售订单的权限」与保存成功提示「创建常规销售订单成功」同步更新；路由 `/order/create` 与接口 `ORD-05 POST /api/orders`（接口名仍为「新增订单」）不变；「所有订单」页内原有的「新增订单」弹窗与按钮保留原名。不新增接口，接口总数仍 198 |
+| v2.29 | 2026-12-20 | 新增 | AUC-01~AUC-08 / PRS-01~PRS-08 / §2 / §18 / §19 | **订单管理新增「拍卖订单」与「预售订单」两套单据**：①**拍卖订单**（`auction_order`）记录直播间一口价拍卖 —— 拍品多为二手（`secondHand` + 成色 `MISB / OPENED / DISPLAYED / DAMAGED`，全新强制清空成色），也可全新；一件一单不设明细，`totalAmount = price × quantity` 由后端重算；**只记交易、不扣库存**；复用销售订单状态机 `P 待发货 → S 已发货 → D 已完成`、`P / S` 可取消，仅 `P` 可编辑、`P / X` 可删除；单号 `AU + yyyyMMdd + 4 位`；②**预售订单**（`presale_order`）记录新货预售：`unitPrice × quantity = totalAmount`，客户先付定金 `depositAmount`（>0 且 < 总额）货到后补尾款 `balanceAmount = totalAmount − depositAmount`，全部后端重算；**交期不定、不设时效** —— 无到期 / 失效字段、无定时任务与自动取消逻辑，`arrivalNote` 仅自由文本；状态 `P 待付定金 → A 已付定金 → B 待付尾款 → D 已完成`、`P / A / B` 可取消、`P / X` 可删除；单号 `PS + yyyyMMdd + 4 位`；③两者单号取号均含已删除记录、手填未删除内唯一；新建只强制拍品 / 商品 + 客户姓名（或关联大客户），发货仓库缺省取首个使用中正常仓，收货地址沿用省市区三段 + 门牌号后端拼接；④权限：查询对所有登录用户开放，写操作限销售岗或主管级及以上（`403`），前端菜单「新增拍卖订单」「新增预售订单」与 `/order/auction/create`、`/order/presale/create` 路由守卫同口径，列表操作按钮按 `canEdit / canCancel / canDelete / nextStatus` 渲染；⑤新增 4 个前端页面（拍卖订单列表 `/order/auction/list`、新增拍卖订单 `/order/auction/create`、预售订单列表 `/order/presale/list`、新增预售订单 `/order/presale/create`，新增页 `?id=` 进入编辑），列表含 KPI / 资金概览、筛选、状态流转与详情抽屉；⑥新增 `AuctionOrderDataInitializer`（`@Order(85)`，表空写 4 条拍卖演示单）与 `PresaleOrderDataInitializer`（`@Order(86)`，表空写 5 条预售演示单），开关 `app.init-auction-order.enabled` / `app.init-presale-order.enabled`（dev / test 开、prod 关）。接口总数 198 → 214 |
+| v2.30 | 2026-12-22 | 变更 | CUS-01 / CUS-05 / §10.12 / §10.15 | **大客户目录列表隐私口径调整（手机号打码 + 生日只显示年代）**：①`KeyCustomerVO` 新增 `phoneMasked`（打码手机号，保留前 3 后 4，如 `138****8001`；带空格 / `-` / `+86` 前缀先规整再打码）与 `generationText`（年代称呼，按出生年份每 5 年一档：`85后` / `90后` / `95后` / `00后` / `05后` …）；②`CUS-01` 分页查询**不下发明文手机号、完整生日与具体年龄**（`phone / birthday / age` 字段不回传），只返回 `phoneMasked`、`birthdayText`（MM-dd）与 `generationText`；`CUS-05` 详情继续返回完整 `phone`、完整 `birthday` 与 `age`，供「查看」弹窗与编辑回填；③前端大客户目录操作栏新增「查看」按钮与详情弹窗（完整手机号、完整生日、年代、具体年龄、下次生日、地址、成交、备注、建档 / 最近成交时间），列表生日列只显示月日 + 年代（不显示具体岁数），编辑改为先调详情接口回填完整手机号与生日；`CUS-04` 录单下拉仍返回完整手机号（自动带出客户电话），不变；不新增接口，接口总数仍 214 |
 
 <!--
 新增变更请追加在表格末尾，并把顶部「文档版本 / 最后更新」同步改掉。

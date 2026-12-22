@@ -256,11 +256,17 @@
         </el-row>
 
         <el-form-item label="所在地">
-          <div class="region-row">
-            <el-input v-model="form.province" maxlength="50" placeholder="省 / 直辖市" />
-            <el-input v-model="form.city" maxlength="50" placeholder="市" />
-            <el-input v-model="form.district" maxlength="50" placeholder="区 / 县" />
-          </div>
+          <el-cascader
+            v-model="form.areaCodes"
+            :options="areaOptions"
+            :props="areaCascaderProps"
+            :loading="areaLoading"
+            placeholder="省 / 市 / 区"
+            clearable
+            filterable
+            class="region-cascader"
+            style="width: 100%"
+          />
           <div class="form-tip">脱敏时只显示到区县，详细门牌会被隐藏。</div>
         </el-form-item>
 
@@ -323,6 +329,13 @@ import { pageUsersApi } from '@/api/user'
 import type { UserInfo } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
 import { canManageBusiness } from '@/utils/role'
+import {
+  areaCascaderProps,
+  areaRegionOf,
+  codesOfNames,
+  loadAreaOptions,
+  type AreaOption
+} from '@/utils/chinaArea'
 
 const userStore = useUserStore()
 /** 主管级及以上：能看全部明文、能启停、能指定责任人 */
@@ -467,6 +480,33 @@ const submitting = ref(false)
 const formRef = ref<FormInstance>()
 const userOptions = ref<UserInfo[]>([])
 
+/* ==================== 省市区三级联动 ==================== */
+
+const areaOptions = ref<AreaOption[]>([])
+const areaLoading = ref(false)
+let areaRequest: Promise<AreaOption[]> | null = null
+
+/** 省市区数据是静态文件，全站共用一份缓存；加载失败不阻塞建档（所在地选填） */
+function ensureAreaOptions(): Promise<AreaOption[]> {
+  if (areaOptions.value.length) return Promise.resolve(areaOptions.value)
+  if (!areaRequest) {
+    areaLoading.value = true
+    areaRequest = loadAreaOptions()
+      .then((list) => {
+        areaOptions.value = list
+        return list
+      })
+      .catch(() => {
+        ElMessage.error('省市区数据加载失败，刷新页面重试')
+        return [] as AreaOption[]
+      })
+      .finally(() => {
+        areaLoading.value = false
+      })
+  }
+  return areaRequest
+}
+
 const form = reactive({
   name: '',
   type: 'C' as SupplierTypeCode,
@@ -476,9 +516,7 @@ const form = reactive({
   buyerId: undefined as number | undefined,
   contactName: '',
   contactPhone: '',
-  province: '',
-  city: '',
-  district: '',
+  areaCodes: [] as string[],
   address: '',
   taxNo: '',
   remark: '',
@@ -578,8 +616,9 @@ function openCreate() {
   dialogVisible.value = true
 }
 
-function openEdit(row: Supplier) {
+async function openEdit(row: Supplier) {
   editingId.value = row.id
+  const options = await ensureAreaOptions()
   Object.assign(form, {
     name: row.name,
     type: row.type,
@@ -589,9 +628,7 @@ function openEdit(row: Supplier) {
     buyerId: row.buyerId ?? undefined,
     contactName: row.contactName || '',
     contactPhone: row.contactPhone || '',
-    province: row.province || '',
-    city: row.city || '',
-    district: row.district || '',
+    areaCodes: codesOfNames(options, [row.province, row.city, row.district]),
     // 被脱敏的记录不该把 **** 回写到库里，这里统一清空，只改用户重新填的部分
     address: row.masked ? '' : row.address || '',
     taxNo: row.masked ? '' : row.taxNo || '',
@@ -612,9 +649,7 @@ function resetForm() {
     buyerId: userStore.userInfo?.id,
     contactName: '',
     contactPhone: '',
-    province: '',
-    city: '',
-    district: '',
+    areaCodes: [],
     address: '',
     taxNo: '',
     remark: '',
@@ -638,6 +673,7 @@ async function handleSubmit() {
     return
   }
 
+  const region = areaRegionOf(form.areaCodes, areaOptions.value)
   const payload: SupplierSaveParams = {
     name: form.name.trim(),
     type: form.type,
@@ -647,9 +683,9 @@ async function handleSubmit() {
     buyerId: form.buyerId ?? null,
     contactName: form.contactName.trim(),
     contactPhone: form.contactPhone.trim(),
-    province: form.province.trim(),
-    city: form.city.trim(),
-    district: form.district.trim(),
+    province: region.province,
+    city: region.city,
+    district: region.district,
     address: form.address.trim(),
     taxNo: form.type === 'C' ? form.taxNo.trim() : '',
     remark: form.remark.trim(),
@@ -719,6 +755,7 @@ async function handleDelete(row: Supplier) {
 }
 
 onMounted(async () => {
+  void ensureAreaOptions()
   await fetchUsers()
   await refreshAll()
 })
@@ -881,13 +918,6 @@ onMounted(async () => {
   display: flex;
   justify-content: flex-end;
   margin-top: 16px;
-}
-
-.region-row {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  width: 100%;
 }
 
 .form-tip {

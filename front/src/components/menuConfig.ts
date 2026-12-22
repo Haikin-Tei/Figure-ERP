@@ -5,8 +5,17 @@ import {
   UserFilled,
   Van,
   Goods,
-  Reading
+  Reading,
+  RefreshLeft,
+  CreditCard
 } from '@element-plus/icons-vue'
+import type { UserInfo } from '@/api/auth'
+import {
+  canMaintainPrepaidOrder,
+  canMaintainPrepaidTemplate,
+  canMaintainRecycle,
+  canMaintainSalesOrder
+} from '@/utils/role'
 
 // 定义菜单项的通用类型接口
 export interface MenuItem {
@@ -19,6 +28,11 @@ export interface MenuItem {
    * 不填 = 所有登录用户可见。父级菜单在子项全被过滤掉时会自动隐藏。
    */
   roles?: string[]
+  /**
+   * 自定义可见性判断（与 roles 同时存在时两者都要满足）。
+   * <p>用于「销售岗或主管级」这类无法只靠角色名单表达的情况，与后端权限判定同源。
+   */
+  when?: (user?: UserInfo | null) => boolean
 }
 
 /**
@@ -66,7 +80,42 @@ export const menuData: MenuItem[] = [
     icon: Document,
     index: '3',
     children: [
-      { title: '所有订单', index: '/order/list' }
+      { title: '所有订单', index: '/order/list' },
+      // 独立录单页：只有销售岗 + 主管级可见；只读角色看菜单里不应出现
+      { title: '创建常规销售订单', index: '/order/create', when: canMaintainSalesOrder },
+      // 拍卖订单：直播间一口价拍卖（多为二手拍品）；查询全员可见，录单页与销售订单同一写权限口径
+      { title: '拍卖订单', index: '/order/auction/list' },
+      { title: '新增拍卖订单', index: '/order/auction/create', when: canMaintainSalesOrder },
+      // 预售订单：新货预售（定金 + 尾款，交期不定）；口径同上
+      { title: '预售订单', index: '/order/presale/list' },
+      { title: '新增预售订单', index: '/order/presale/create', when: canMaintainSalesOrder }
+    ]
+  },
+  {
+    title: '回收系统',
+    icon: RefreshLeft,
+    index: '8',
+    children: [
+      // 回收单查询对所有登录用户开放（客服也要能从列表里看客户寄的货到没到）
+      { title: '二手商品回收', index: '/recycle/list' },
+      // 独立建单页：只有销售岗 + 主管级可见，与后端 requireWriter 同源
+      { title: '新增回收单', index: '/recycle/create', when: canMaintainRecycle }
+    ]
+  },
+  {
+    title: '储值卡充值',
+    icon: CreditCard,
+    index: '9',
+    children: [
+      // 模板查询 / 购买记录对所有登录用户开放（客服也要能核对客户卡状态）
+      { title: '储值卡模板列表', index: '/prepaid/template/list' },
+      // 模板属于营销规则：新建 / 编辑限主管级及以上，与后端 requireManager 同源
+      { title: '新增储值卡模板', index: '/prepaid/template/create', when: canMaintainPrepaidTemplate },
+      { title: '储值卡购买记录', index: '/prepaid/order/list' },
+      // 售卡：销售岗 + 主管级及以上，与后端 requireWriter 同源
+      { title: '客户购买储值卡', index: '/prepaid/order/create', when: canMaintainPrepaidOrder },
+      // 售后（消费登记 / 退货回退 / 退卡结算）：与售卡同一写权限口径
+      { title: '储值卡售后', index: '/prepaid/aftersale', when: canMaintainPrepaidOrder }
     ]
   },
   {

@@ -38,11 +38,16 @@ public class SystemController {
     @Value("${app.version:dev}")
     private String version;
 
+    /** 运行环境标识：dev 开发 / test 测试 / prod 生产（application.yml 的 app.env） */
+    @Value("${app.env:dev}")
+    private String appEnv;
+
     @Operation(summary = "健康检查", description = "用于确认后端服务是否已启动，不依赖数据库")
     @GetMapping("/health")
     public Result<Map<String, Object>> health() {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("status", "UP");
+        data.put("env", appEnv);
         data.put("app", appName);
         data.put("version", version);
         data.put("javaVersion", System.getProperty("java.version"));

@@ -14,6 +14,7 @@ import { getHealth, getDbHealth, type HealthInfo, type DbHealthInfo } from '@/ap
 import { useUserStore } from '@/stores/user'
 import { useMessageStore } from '@/stores/message'
 import MessageCenter from './MessageCenter.vue'
+import EnvBadge from './EnvBadge.vue'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -58,6 +59,14 @@ const defaultAvatar =
 
 const avatarUrl = computed(() => userStore.userInfo?.avatar || defaultAvatar)
 
+/** 后端健康检查返回的运行环境标识 → 中文名 */
+function envText(env?: string) {
+  if (env === 'dev') return '开发环境（dev）'
+  if (env === 'test') return '测试环境（test）'
+  if (env === 'prod') return '生产环境（prod）'
+  return env || '—'
+}
+
 /** 后端返回的是 ISO 格式（2026-11-01T13:09:39），这里转成好读的样子 */
 function formatTime(value?: string) {
   if (!value) return '—'
@@ -94,8 +103,11 @@ async function handleCommand(command: string) {
 
 <template>
   <div class="navbar">
-    <!-- 服务状态：前端 → 后端 → 数据库 链路指示灯 -->
-    <el-popover placement="bottom-start" :width="300" trigger="hover">
+    <div class="navbar-left">
+      <!-- 测试 / 生产环境徽标（开发环境不显示） -->
+      <EnvBadge />
+      <!-- 服务状态：前端 → 后端 → 数据库 链路指示灯 -->
+      <el-popover placement="bottom-start" :width="300" trigger="hover">
       <template #reference>
         <div class="status-bar" :class="{ 'is-bad': !health || !db?.connected }">
           <span class="dot" />
@@ -110,6 +122,7 @@ async function handleCommand(command: string) {
 
       <div class="status-panel">
         <div class="panel-title">运行环境</div>
+        <div v-if="health?.env" class="panel-row"><span>环境</span><b>{{ envText(health.env) }}</b></div>
         <div class="panel-row"><span>后端</span><b>{{ health ? health.status : '未连接' }}</b></div>
         <div v-if="health" class="panel-row"><span>版本</span><b>{{ health.version }}</b></div>
         <div v-if="health" class="panel-row"><span>JVM</span><b>{{ health.javaVersion }}</b></div>
@@ -131,7 +144,8 @@ async function handleCommand(command: string) {
           <div v-else class="panel-error">{{ db.error }}</div>
         </template>
       </div>
-    </el-popover>
+      </el-popover>
+    </div>
 
     <!-- 右侧：登录后显示员工姓名，未登录显示登录按钮 -->
     <div class="right-menu">
@@ -218,6 +232,12 @@ async function handleCommand(command: string) {
   justify-content: space-between;
   align-items: center;
   padding: 0 20px;
+}
+
+.navbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 /* --- 服务状态指示 --- */

@@ -1,7 +1,14 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import Layout from '@/components/Layout.vue'
 import { useUserStore } from '@/stores/user'
-import { canViewDashboard, homePathFor } from '@/utils/role'
+import {
+  canMaintainPrepaidOrder,
+  canMaintainPrepaidTemplate,
+  canMaintainRecycle,
+  canMaintainSalesOrder,
+  canViewDashboard,
+  homePathFor
+} from '@/utils/role'
 
 const routes = [
   // 1. 登录页（独立页面，不走 Layout）
@@ -129,6 +136,102 @@ const routes = [
         name: 'OrderList',
         component: () => import('@/views/order/OrderList.vue'),
         meta: { title: '所有订单', icon: 'Tickets' }
+      },
+      {
+        path: 'create',
+        name: 'OrderCreate',
+        component: () => import('@/views/order/OrderCreate.vue'),
+        meta: { title: '创建常规销售订单', icon: 'CirclePlus' }
+      },
+      // 拍卖订单：直播间一口价拍卖（多为二手拍品），列表对所有登录用户开放，录单页限销售岗 + 主管级
+      {
+        path: 'auction/list',
+        name: 'AuctionOrderList',
+        component: () => import('@/views/order/AuctionList.vue'),
+        meta: { title: '拍卖订单', icon: 'Trophy' }
+      },
+      {
+        path: 'auction/create',
+        name: 'AuctionOrderCreate',
+        component: () => import('@/views/order/AuctionCreate.vue'),
+        meta: { title: '新增拍卖订单', icon: 'CirclePlus' }
+      },
+      // 预售订单：新货预售（定金 + 尾款，交期不定），同样是列表全员可看、录单页限销售岗 + 主管级
+      {
+        path: 'presale/list',
+        name: 'PresaleOrderList',
+        component: () => import('@/views/order/PresaleList.vue'),
+        meta: { title: '预售订单', icon: 'Clock' }
+      },
+      {
+        path: 'presale/create',
+        name: 'PresaleOrderCreate',
+        component: () => import('@/views/order/PresaleCreate.vue'),
+        meta: { title: '新增预售订单', icon: 'CirclePlus' }
+      }
+    ]
+  },
+
+  // 5.1 回收系统（走 Layout）：二手商品回收列表 + 独立建回收单页
+  {
+    path: '/recycle',
+    component: Layout,
+    redirect: '/recycle/list',
+    name: 'Recycle',
+    meta: { title: '回收系统', icon: 'RefreshLeft' },
+    children: [
+      {
+        path: 'list',
+        name: 'RecycleList',
+        component: () => import('@/views/recycle/RecycleList.vue'),
+        meta: { title: '二手商品回收', icon: 'RefreshLeft' }
+      },
+      {
+        path: 'create',
+        name: 'RecycleCreate',
+        component: () => import('@/views/recycle/RecycleCreate.vue'),
+        meta: { title: '新增回收单', icon: 'CirclePlus' }
+      }
+    ]
+  },
+
+  // 5.2 储值卡充值（走 Layout）：模板列表 / 新增模板 + 购买记录 / 客户购买储值卡
+  {
+    path: '/prepaid',
+    component: Layout,
+    redirect: '/prepaid/template/list',
+    name: 'Prepaid',
+    meta: { title: '储值卡充值', icon: 'CreditCard' },
+    children: [
+      {
+        path: 'template/list',
+        name: 'PrepaidTemplateList',
+        component: () => import('@/views/prepaid/TemplateList.vue'),
+        meta: { title: '储值卡模板列表', icon: 'Tickets' }
+      },
+      {
+        path: 'template/create',
+        name: 'PrepaidTemplateCreate',
+        component: () => import('@/views/prepaid/TemplateCreate.vue'),
+        meta: { title: '新增储值卡模板', icon: 'CirclePlus' }
+      },
+      {
+        path: 'order/list',
+        name: 'PrepaidOrderList',
+        component: () => import('@/views/prepaid/OrderList.vue'),
+        meta: { title: '储值卡购买记录', icon: 'CreditCard' }
+      },
+      {
+        path: 'order/create',
+        name: 'PrepaidOrderCreate',
+        component: () => import('@/views/prepaid/OrderCreate.vue'),
+        meta: { title: '客户购买储值卡', icon: 'CirclePlus' }
+      },
+      {
+        path: 'aftersale',
+        name: 'PrepaidAfterSale',
+        component: () => import('@/views/prepaid/AfterSale.vue'),
+        meta: { title: '储值卡售后', icon: 'Wallet' }
       }
     ]
   },
@@ -319,6 +422,41 @@ router.beforeEach(async (to) => {
   // 用 replace，避免用户在浏览器里「后退」又被弹回同一个地址。
   if (to.path === '/dashboard' && !canViewDashboard(userStore.userInfo)) {
     return { path: '/home', replace: true }
+  }
+
+  // 独立录单页只给销售岗 + 主管级；无权限直接输网址也送回所有订单
+  if (to.path === '/order/create' && !canMaintainSalesOrder(userStore.userInfo)) {
+    return { path: '/order/list', replace: true }
+  }
+
+  // 新增 / 编辑拍卖订单只给销售岗 + 主管级；无权限直接输网址也送回拍卖订单列表
+  if (to.path === '/order/auction/create' && !canMaintainSalesOrder(userStore.userInfo)) {
+    return { path: '/order/auction/list', replace: true }
+  }
+
+  // 新增 / 编辑预售订单只给销售岗 + 主管级；无权限直接输网址也送回预售订单列表
+  if (to.path === '/order/presale/create' && !canMaintainSalesOrder(userStore.userInfo)) {
+    return { path: '/order/presale/list', replace: true }
+  }
+
+  // 新增回收单同样只给销售岗 + 主管级；无权限直接输网址也送回回收列表
+  if (to.path === '/recycle/create' && !canMaintainRecycle(userStore.userInfo)) {
+    return { path: '/recycle/list', replace: true }
+  }
+
+  // 新增 / 编辑储值卡模板只给主管级及以上；无权限送回模板列表
+  if (to.path === '/prepaid/template/create' && !canMaintainPrepaidTemplate(userStore.userInfo)) {
+    return { path: '/prepaid/template/list', replace: true }
+  }
+
+  // 客户购买储值卡只给销售岗 + 主管级及以上；无权限送回购买记录
+  if (to.path === '/prepaid/order/create' && !canMaintainPrepaidOrder(userStore.userInfo)) {
+    return { path: '/prepaid/order/list', replace: true }
+  }
+
+  // 储值卡售后（消费 / 退货回退 / 退卡）同样只给销售岗 + 主管级及以上；无权限送回购买记录
+  if (to.path === '/prepaid/aftersale' && !canMaintainPrepaidOrder(userStore.userInfo)) {
+    return { path: '/prepaid/order/list', replace: true }
   }
 
   // 路由上声明了 roles 的页面，直接输网址也要挡住：

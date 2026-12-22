@@ -611,6 +611,10 @@ public class StockService {
                             Comparator.nullsLast(Comparator.naturalOrder()))
                     .reversed()
                     .thenComparing(r -> toDecimal(r.get("totalAmount")), Comparator.reverseOrder());
+            case "OLDEST" -> Comparator
+                    .comparing((Map<String, Object> r) -> toDateTime(r.get("lastInboundTime")),
+                            Comparator.nullsLast(Comparator.naturalOrder()))
+                    .thenComparing(r -> toDecimal(r.get("totalQuantity")), Comparator.reverseOrder());
             case "NAME" -> Comparator.comparing(r -> String.valueOf(r.get("productName")));
             // 默认按件数降序：一眼看到库存最多的货
             default -> Comparator

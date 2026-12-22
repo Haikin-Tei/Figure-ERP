@@ -1,7 +1,17 @@
+# ============================================================
+# 生产环境（prod）：正式对外运行
+#   启动方式：./deploy/deploy.sh prod 或 ./deploy/start.sh prod
+#   库名默认 figure_erp_prod，端口默认 8082（前端入口 8089）
+#   数据库连接、JWT 密钥、管理员初始密码都必须由环境变量提供
+#   （deploy/env/prod.env，不进 git），仓库里不留任何生产口令
+# ============================================================
+server:
+  port: ${APP_PORT:8082}
+
 spring:
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: jdbc:mysql://${DB_HOST}:${DB_PORT:3306}/${DB_NAME:figure_erp}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    url: jdbc:mysql://${DB_HOST}:${DB_PORT:3306}/${DB_NAME}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
     hikari:
@@ -26,3 +36,59 @@ logging:
   level:
     root: info
     com.figureerp: info
+  file:
+    name: ${APP_LOG_FILE:logs/prod/app.log}
+
+app:
+  env: ${APP_ENV:prod}
+  cors:
+    # 生产走同源代理（Nginx / serve.cjs 同时托管前端和 /api），
+    # 只有分域名部署时才需要把正式域名填进来，如 https://erp.example.com
+    allowed-origin-patterns: ${APP_CORS_ALLOWED_ORIGIN_PATTERNS:http://localhost:8089,http://127.0.0.1:8089}
+  upload:
+    # 上传目录按环境隔离，由启动脚本注入绝对路径
+    base-dir: ${APP_UPLOAD_DIR:uploads}
+
+  # ------------------------------------------------------------
+  # 生产库只初始化基础主数据，不写入任何演示业务数据：
+  #   保留：管理员（init-admin）、物流价格表（init-logistics）、
+  #         仓库（init-warehouse）、货架（init-shelf）、
+  #         作品（init-acg）、厂商（init-manufacturer）
+  #   关闭：商品 / 供应商 / 入库单 / 库存回填 / 物流单 / 消息 / 待办 /
+  #         考勤 / 请假 / 加班 / 销售订单 / 大客户 / 储值卡 / 回收单 /
+  #         拍卖订单 / 预售订单
+  # 需要演示数据请到测试环境（application-test.yml 默认全开）。
+  # 注意：所有 init-* 都只填空表，已有数据的表不会被覆盖。
+  # ------------------------------------------------------------
+  init-product:
+    enabled: false
+  init-supplier:
+    enabled: false
+  init-inbound:
+    enabled: false
+  init-stock:
+    enabled: false
+  init-logistics-order:
+    enabled: false
+  init-message:
+    enabled: false
+  init-todo:
+    enabled: false
+  init-attendance:
+    enabled: false
+  init-leave:
+    enabled: false
+  init-overtime:
+    enabled: false
+  init-sales-order:
+    enabled: false
+  init-key-customer:
+    enabled: false
+  init-prepaid-card:
+    enabled: false
+  init-recycle-order:
+    enabled: false
+  init-auction-order:
+    enabled: false
+  init-presale-order:
+    enabled: false

@@ -73,6 +73,64 @@ export function canMaintainLogisticsOrder(user?: UserInfo | null): boolean {
   return LOGISTICS_ORDER_ROLES.includes(user?.role ?? '')
 }
 
+/* ---------------- 销售订单 ---------------- */
+
+/**
+ * 销售岗：销售专员 / 销售主管。
+ * <p>销售专员是执行级（level 1），但录单、发货本来就是他的日常，
+ * 所以按**角色编码**放行，不能用 {@link canManageBusiness} 一刀切挡在门外。
+ */
+export const SALES_ORDER_ROLES = ['SALES_STAFF', 'SALES_MANAGER']
+
+/** 是否销售岗 */
+export function isSalesRole(user?: UserInfo | null): boolean {
+  return SALES_ORDER_ROLES.includes(user?.role ?? '')
+}
+
+/**
+ * 能否维护销售订单（新增 / 编辑 / 状态流转 / 删除）。
+ * <p>与后端 {@code SalesOrderService#requireWriter} 保持一致：销售岗 + 主管级及以上。
+ * 查询对所有登录用户开放，所以菜单不设角色限制，只在页面内控制操作按钮。
+ */
+export function canMaintainSalesOrder(user?: UserInfo | null): boolean {
+  return isSalesRole(user) || canManageBusiness(user)
+}
+
+/* ---------------- 回收系统（二手商品回收） ---------------- */
+
+/**
+ * 能否维护回收单（新增 / 编辑 / 确认收货 / 验货收购或退回 / 取消 / 删除）。
+ * <p>与后端 {@code RecycleOrderService#requireWriter} 保持一致：销售岗 + 主管级及以上。
+ * 回收单多由销售在微信里和客户谈下来再录单，所以不能只按层级判断 ——
+ * 销售专员是执行级（level 1），但录回收单正是他的日常。
+ * <p>查询对所有登录用户开放，所以「二手商品回收」菜单不设限制；
+ * 只有「新增回收单」菜单项与路由按它拦。
+ */
+export function canMaintainRecycle(user?: UserInfo | null): boolean {
+  return isSalesRole(user) || canManageBusiness(user)
+}
+
+/* ---------------- 储值卡充值 ---------------- */
+
+/**
+ * 能否维护储值卡模板（新建 / 编辑 / 启用停用 / 删除）。
+ * <p>与后端 {@code PrepaidCardTemplateService#requireManager} 同源：只限主管级及以上 ——
+ * 充值送多少、有效期多久属于营销规则，销售专员只读、售卡时只能选启用中的模板。
+ * 查询对所有登录用户开放，所以「储值卡模板列表」菜单不设限制，只拦新建模板页。
+ */
+export function canMaintainPrepaidTemplate(user?: UserInfo | null): boolean {
+  return canManageBusiness(user)
+}
+
+/**
+ * 能否维护售卡订单与售后（客户购买储值卡 / 申请一次延期 / 作废 / 删除 / 消费登记 / 退货回退 / 退卡）。
+ * <p>与后端 {@code PrepaidCardOrderService#requireWriter} 同源：销售岗 + 主管级及以上。
+ * 售卡是销售岗的日常；查询（购买记录）对所有登录用户开放。
+ */
+export function canMaintainPrepaidOrder(user?: UserInfo | null): boolean {
+  return isSalesRole(user) || canManageBusiness(user)
+}
+
 /* ---------------- 员工隐私信息 / 变更单 ---------------- */
 
 /** 人事岗：人事主管 + 人事专员，可看员工隐私栏（身份证号掩码） */

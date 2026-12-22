@@ -26,6 +26,8 @@ export interface StockItem {
   /** 分布在几个库位 */
   locationCount: number
   lastInboundTime?: string | null
+  /** 在库时间（天）= 今天 − 最近入库时间；入库时间为空时为 null */
+  inStockDays?: number | null
 }
 
 /** 库位明细：某款手办在某个仓库 / 货架上具体有多少件 */
@@ -41,6 +43,8 @@ export interface StockLocation {
   avgCost: number
   amount: number
   lastInboundTime?: string | null
+  /** 该库位在库时间（天）；入库时间为空时为 null */
+  inStockDays?: number | null
 }
 
 /**
@@ -77,7 +81,7 @@ export interface StockQueryParams {
   /** 关键字，匹配手办名称 / 货号 / 品牌 */
   keyword?: string
   warehouseId?: number
-  /** QUANTITY 件数降序（默认）/ AMOUNT 金额降序 / RECENT 最近入库 / NAME 名称升序 */
+  /** QUANTITY 件数降序（默认）/ AMOUNT 金额降序 / RECENT 最近入库 / OLDEST 在库最久优先 / NAME 名称升序 */
   sortBy?: string
 }
 

@@ -54,4 +54,7 @@ public class StockVO {
 
     @Schema(description = "最近一次入库时间")
     private LocalDateTime lastInboundTime;
+
+    @Schema(description = "在库时间（天）= 今天 − 最近入库时间（自然日差，最小 0）；最近入库时间为空时为 null")
+    private Integer inStockDays;
 }

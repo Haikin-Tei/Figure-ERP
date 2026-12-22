@@ -41,5 +41,14 @@ __screenshots__/
 # 本地数据库覆盖配置（含密码，禁止提交）
 server/config/
 
+# 发布产物（deploy/build.sh 生成）
+release/
+
+# 本地环境配置（含数据库口令 / JWT 密钥，禁止提交；模板见 *.env.example）
+deploy/env/*.env
+
+# 各环境运行时数据（上传文件、pid 文件）
+deploy/data/
+
 # Agent 本地工作记忆（非项目代码）
 .workbuddy/
