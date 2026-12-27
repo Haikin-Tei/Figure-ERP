@@ -1,8 +1,8 @@
 /**
- * 手办列表（库存）E2E 回归测试（库存管理 → 手办列表）。
+ * 手办库存列表（库存）E2E 回归测试（库存管理 → 手办库存列表）。
  *
  * 覆盖：
- *  1. 菜单入口、面包屑「库存管理 / 手办列表」
+ *  1. 菜单入口、面包屑「库存管理 / 手办库存列表」
  *  2. 统计卡 4 张都有值，且与列表数据对得上
  *  3. 列表从后端加载库存（后端由入库单确认入库后累加，这里只读不造数据）
  *  3.1 在库时间列：标题存在；每行「N 天」= 今天 − 最近入库日期（自然日差）；<30 绿 / 30~89 黄 / ≥90 红
@@ -59,12 +59,12 @@ function check(ok, label, extra = '') {
     // 子菜单默认收起，先展开「库存管理」
     await page.locator('.el-sub-menu__title:has-text("库存管理")').click()
     await page.waitForTimeout(400)
-    await page.locator('.el-menu-item:has-text("手办列表")').click()
+    await page.locator('.el-menu-item:has-text("手办库存列表")').click()
     await page.waitForURL('**/stock/figure', { timeout: 15000 })
-    check(true, '菜单「库存管理 → 手办列表」可进入', page.url())
+    check(true, '菜单「库存管理 → 手办库存列表」可进入', page.url())
 
     const crumb = (await page.locator('.breadcrumb-bar').innerText()).replace(/\s+/g, ' ').trim()
-    check(crumb.includes('库存管理') && crumb.includes('手办列表'), '面包屑层级正确', crumb)
+    check(crumb.includes('库存管理') && crumb.includes('手办库存列表'), '面包屑层级正确', crumb)
 
     /* ---------- 2. 统计卡 ---------- */
     await page.waitForSelector('.el-table__row', { timeout: 15000 })

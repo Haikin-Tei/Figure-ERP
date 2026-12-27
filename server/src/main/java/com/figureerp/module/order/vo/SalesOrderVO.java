@@ -31,7 +31,7 @@ public class SalesOrderVO {
     @Schema(description = "渠道名称", example = "拼多多")
     private String channelText;
 
-    @Schema(description = "状态：P 待发货 / S 已发货 / D 已完成 / X 已取消")
+    @Schema(description = "状态：W 待审批 / P 待发货 / S 已发货 / D 已完成 / R 已驳回 / X 已取消")
     private String status;
 
     @Schema(description = "状态文案")
@@ -40,8 +40,11 @@ public class SalesOrderVO {
     @Schema(description = "客户昵称 / 姓名")
     private String customerName;
 
-    @Schema(description = "客户电话")
+    @Schema(description = "客户电话，仅详情接口返回明文；列表接口不下发")
     private String customerPhone;
+
+    @Schema(description = "客户电话掩码（如 138****8001），列表/详情都返回；未留电话为空")
+    private String customerPhoneMasked;
 
     @Schema(description = "关联的大客户 id，为空表示散客下单")
     private Long customerId;
@@ -94,6 +97,18 @@ public class SalesOrderVO {
     @Schema(description = "完成时间")
     private LocalDateTime finishTime;
 
+    @Schema(description = "审批人 ID（低价待审批单通过 / 驳回时写入）")
+    private Long approveUserId;
+
+    @Schema(description = "审批人姓名")
+    private String approveUserName;
+
+    @Schema(description = "审批时间")
+    private LocalDateTime approveTime;
+
+    @Schema(description = "审批意见 / 驳回原因")
+    private String approveRemark;
+
     @Schema(description = "经办人")
     private String operator;
 
@@ -118,15 +133,21 @@ public class SalesOrderVO {
     @Schema(description = "能否编辑：仅「待发货」")
     private Boolean canEdit;
 
-    @Schema(description = "能否取消：待发货 / 已发货")
+    @Schema(description = "能否取消：待审批 / 待发货 / 已发货")
     private Boolean canCancel;
 
-    @Schema(description = "能否删除：仅「待发货」")
+    @Schema(description = "能否删除：待审批 / 待发货 / 已驳回 / 已取消")
     private Boolean canDelete;
 
-    @Schema(description = "下一站状态：P→S、S→D，终态为空")
+    @Schema(description = "下一站状态：P→S、S→D，终态与待审批为空")
     private String nextStatus;
 
-    @Schema(description = "下一站按钮文案：发货 / 完成，终态为空")
+    @Schema(description = "下一站按钮文案：发货 / 完成，终态与待审批为空")
     private String nextStatusText;
+
+    @Schema(description = "是否含低于建议零售价的明细（列表 / 详情都返回）")
+    private Boolean belowRetail;
+
+    @Schema(description = "当前用户能否审批（状态为待审批 + 主管级及以上）")
+    private Boolean canApprove;
 }

@@ -16,7 +16,7 @@
       </div>
       <p class="page-desc">
         客户同意把闲置手办卖回工作室后，先建一张回收单占位：填客户、回收商品与报价（可不填）。
-        建单后状态为「待收货」，客户寄出后在「二手商品回收」列表里补填快递并确认收货，
+        建单后状态为「待收货」，客户寄出后在「二手商品回收列表」里补填快递并确认收货，
         验货通过再填最终收购价并打款。
       </p>
 
@@ -125,6 +125,38 @@
               />
             </el-form-item>
 
+            <el-form-item label="展示图片" prop="imageUrl">
+              <div class="image-uploader">
+                <el-image
+                  v-if="form.imageUrl"
+                  :src="form.imageUrl"
+                  :preview-src-list="[form.imageUrl]"
+                  preview-teleported
+                  fit="cover"
+                  class="image-preview"
+                />
+                <div v-else class="image-preview image-empty">暂无图片</div>
+                <div class="image-actions">
+                  <el-upload
+                    :show-file-list="false"
+                    :http-request="uploadImage"
+                    :before-upload="beforeImageUpload"
+                    accept="image/jpeg,image/png,image/gif,image/webp"
+                  >
+                    <el-button size="small" :loading="imageUploading">
+                      {{ form.imageUrl ? '更换图片' : '上传图片' }}
+                    </el-button>
+                  </el-upload>
+                  <el-button v-if="form.imageUrl" size="small" text type="danger" @click="form.imageUrl = ''">
+                    移除
+                  </el-button>
+                </div>
+                <div class="form-tip">
+                  回收商品实拍图 / 官方图均可，用于列表快速辨认是哪一件；JPG / PNG / GIF / WEBP，单张不超过 5MB。
+                </div>
+              </div>
+            </el-form-item>
+
             <div class="form-grid">
               <el-form-item label="成色" prop="itemCondition">
                 <el-select
@@ -188,7 +220,7 @@
               </el-form-item>
             </div>
             <div class="form-tip">
-              还没寄出时可以先空着；建单后在「二手商品回收」列表里点编辑补填，收到包裹再点「确认收货」。
+              还没寄出时可以先空着；建单后在「二手商品回收列表」里点编辑补填，收到包裹再点「确认收货」。
             </div>
 
             <el-form-item label="备注" prop="remark" class="remark-item">
@@ -219,6 +251,20 @@
             <div class="summary-row">
               <span class="summary-label">回收商品</span>
               <span class="summary-value">{{ form.itemName.trim() || '未填写' }}</span>
+            </div>
+            <div class="summary-row">
+              <span class="summary-label">展示图片</span>
+              <span class="summary-value">
+                <el-image
+                  v-if="form.imageUrl"
+                  :src="form.imageUrl"
+                  :preview-src-list="[form.imageUrl]"
+                  preview-teleported
+                  fit="cover"
+                  class="summary-thumb"
+                />
+                <span v-else class="summary-empty">未上传</span>
+              </span>
             </div>
             <div class="summary-row">
               <span class="summary-label">成色</span>
@@ -377,6 +423,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import axios from 'axios'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Back, Check, CirclePlus, EditPen, Plus, RefreshLeft, User } from '@element-plus/icons-vue'
 import {
@@ -394,6 +441,7 @@ import {
   type KeyCustomerSaveParams
 } from '@/api/customer'
 import { useUserStore } from '@/stores/user'
+import { getToken } from '@/utils/auth'
 import { canMaintainRecycle } from '@/utils/role'
 import {
   areaCascaderProps,
@@ -624,6 +672,47 @@ async function submitQuickCustomer() {
   }
 }
 
+/* ==================== 展示图片上传（复用商品图片上传接口 /api/product/upload） ==================== */
+
+const imageUploading = ref(false)
+
+function beforeImageUpload(file: File) {
+  if (!file.type.startsWith('image/')) {
+    ElMessage.error('只能上传图片文件')
+    return false
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    ElMessage.error('图片不能超过 5MB')
+    return false
+  }
+  return true
+}
+
+async function uploadImage(options: any) {
+  const fd = new FormData()
+  fd.append('file', options.file)
+  imageUploading.value = true
+  try {
+    const resp = await axios.post('/api/product/upload', fd, {
+      headers: { Authorization: `Bearer ${getToken() ?? ''}` }
+    })
+    const body = resp.data
+    if (body && body.code === 200) {
+      form.imageUrl = body.data
+      options.onSuccess?.(body.data)
+      ElMessage.success('图片上传成功')
+    } else {
+      options.onError?.(new Error(body?.message || '上传失败'))
+      ElMessage.error(body?.message || '图片上传失败')
+    }
+  } catch (e: any) {
+    options.onError?.(e)
+    ElMessage.error(e?.response?.data?.message || '图片上传失败，请重试')
+  } finally {
+    imageUploading.value = false
+  }
+}
+
 /* ==================== 表单状态 ==================== */
 
 const formRef = ref<FormInstance>()
@@ -637,6 +726,7 @@ const original = ref<RecycleOrder | null>(null)
 function emptyForm() {
   return {
     recycleNo: '',
+    imageUrl: '',
     customerId: null as number | null,
     customerName: '',
     customerPhone: '',
@@ -686,6 +776,7 @@ const rules: FormRules = {
 /** 把回收单详情套回表单（编辑 / 重置共用） */
 function applyToForm(data: RecycleOrder) {
   form.recycleNo = data.recycleNo || ''
+  form.imageUrl = data.imageUrl || ''
   form.customerId = data.customerId ?? null
   form.customerName = data.customerName || ''
   form.customerPhone = data.customerPhone || ''
@@ -747,6 +838,7 @@ async function handleSubmit() {
 
   const payload: RecycleOrderSaveParams = {
     recycleNo: isEdit.value ? undefined : form.recycleNo.trim() || undefined,
+    imageUrl: form.imageUrl.trim() || null,
     customerId: form.customerId ?? undefined,
     customerName: form.customerName.trim(),
     customerPhone: form.customerPhone.trim() || undefined,
@@ -876,6 +968,59 @@ onMounted(async () => {
   font-size: 12px;
   color: #a8abb2;
   line-height: 1.6;
+}
+
+/* 展示图片上传 */
+.image-uploader {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.image-preview {
+  flex: 0 0 auto;
+  width: 78px;
+  height: 78px;
+  border-radius: 6px;
+  border: 1px dashed #dcdfe6;
+  overflow: hidden;
+}
+
+.image-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: #c0c4cc;
+  background: #fafcff;
+}
+
+.image-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.image-uploader .form-tip {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.summary-thumb {
+  display: inline-block;
+  width: 44px;
+  height: 44px;
+  border-radius: 6px;
+  border: 1px solid #eef1f6;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.summary-empty {
+  color: #a8abb2;
+  font-size: 12px;
 }
 
 .remark-item {

@@ -13,12 +13,14 @@ import lombok.Data;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 新增 / 编辑拍卖订单入参。
  * <p>
  * 一件拍品一条记录：拍品名称必填；拍品类型默认二手（{@code secondHand = true}），
- * 二手时可填成色（MISB / OPENED / DISPLAYED / DAMAGED）；全新拍品成色会被清空。
+ * 产品状态 {@code productStatuses} 可多选（MISB / OPENED / DISPLAYED / DAMAGED），
+ * 二手 / 全新均可选、可空；{@code imageUrl} 为拍品展示图片（单张，可空）。
  * 一口价 {@code price > 0}、件数 {@code >= 1}，成交金额由后端按 {@code price × quantity} 重算。
  * 买家姓名可由关联大客户带出（两者至少填一个）；编辑时忽略 {@code auctionNo}、保留原单号。
  */
@@ -29,6 +31,10 @@ public class AuctionOrderSaveRequest {
     @Schema(description = "拍卖单号；新增留空自动生成 AU+yyyyMMdd+4 位，编辑忽略", example = "")
     @Size(max = 40, message = "拍卖单号最多 40 个字符")
     private String auctionNo;
+
+    @Schema(description = "拍品展示图片 URL（单张；上传接口返回的 /uploads/... 或外链），可空", example = "/uploads/products/xxx.jpg")
+    @Size(max = 500, message = "展示图片地址最多 500 个字符")
+    private String imageUrl;
 
     @Schema(description = "直播场次 / 直播间名称，可空", example = "抖音直播 · 12月20日晚场")
     @Size(max = 100, message = "直播场次最多 100 个字符")
@@ -54,10 +60,10 @@ public class AuctionOrderSaveRequest {
     @Schema(description = "是否二手：true 二手（默认）/ false 全新；传 null 按二手处理", example = "true")
     private Boolean secondHand;
 
-    @Schema(description = "成色（二手时）：MISB 全新未拆 / OPENED 已拆未摆 / DISPLAYED 已摆无盒 / DAMAGED 有损缺件，可空",
-            example = "OPENED")
-    @Size(max = 20, message = "成色编码最多 20 个字符")
-    private String itemCondition;
+    @Schema(description = "产品状态（多选，可空）：MISB 全新未拆 / OPENED 已拆未摆 / DISPLAYED 已摆无盒 / DAMAGED 有损缺件；二手 / 全新均可选",
+            example = "[\"OPENED\", \"DAMAGED\"]")
+    @Size(max = 10, message = "产品状态最多选择 10 项")
+    private List<String> productStatuses;
 
     @Schema(description = "一口价（成交单价，元）", requiredMode = Schema.RequiredMode.REQUIRED, example = "680.00")
     @NotNull(message = "请填写一口价")

@@ -1,6 +1,8 @@
 package com.figureerp.module.product.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -70,6 +72,12 @@ public class FigureProductSaveRequest {
 
     @Schema(description = "状态：1 启用，0 停用", example = "1")
     private Integer status = 1;
+
+    @Schema(description = "建议零售价（元），可空；录单选择该商品时带出为单价，成交单价低于它需审批",
+            example = "899.00")
+    @DecimalMin(value = "0.00", message = "建议零售价不能为负数")
+    @Digits(integer = 8, fraction = 2, message = "建议零售价最多 8 位整数、2 位小数")
+    private BigDecimal retailPrice;
 
     @Schema(description = "备注")
     private String remark;

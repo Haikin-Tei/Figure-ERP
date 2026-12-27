@@ -10,6 +10,7 @@ import com.figureerp.common.result.ResultCode;
 import com.figureerp.module.order.constant.SalesChannel;
 import com.figureerp.module.order.constant.SalesOrderStatus;
 import com.figureerp.module.order.converter.SalesOrderConverter;
+import com.figureerp.module.order.dto.SalesOrderApprovalRequest;
 import com.figureerp.module.order.dto.SalesOrderItemRequest;
 import com.figureerp.module.order.dto.SalesOrderQuery;
 import com.figureerp.module.order.dto.SalesOrderSaveRequest;
@@ -23,6 +24,8 @@ import com.figureerp.module.order.vo.SalesOrderVO;
 import com.figureerp.module.customer.entity.KeyCustomer;
 import com.figureerp.module.customer.mapper.KeyCustomerMapper;
 import com.figureerp.module.order.vo.CustomerPurchaseHistoryVO;
+import com.figureerp.module.product.entity.FigureProduct;
+import com.figureerp.module.product.mapper.FigureProductMapper;
 import com.figureerp.module.stock.entity.Warehouse;
 import com.figureerp.module.stock.mapper.WarehouseMapper;
 import com.figureerp.module.system.entity.SysUser;
@@ -99,6 +102,11 @@ public class SalesOrderService {
      * 避免订单与库存之间形成循环依赖（库存这边以后若要按订单出库，也让库存单向依赖订单）。
      */
     private final WarehouseMapper warehouseMapper;
+    /**
+     * 只用来在保存明细时回查商品建议零售价（快照进 sales_order_item.retail_price），
+     * 并判定订单是否需要走低价审批。
+     */
+    private final FigureProductMapper figureProductMapper;
 
     /* ================= 查询 ================= */
 
@@ -145,7 +153,13 @@ public class SalesOrderService {
         wrapper.orderByDesc(SalesOrder::getOrderTime).orderByDesc(SalesOrder::getId);
 
         Page<SalesOrder> page = orderMapper.selectPage(new Page<>(query.getPage(), query.getSize()), wrapper);
-        PageResult<SalesOrderVO> result = PageResult.of(page, SalesOrderConverter::toVO);
+        SysUser me = currentUserService.require();
+        boolean approver = UserRole.canManage(me.getRole());
+        PageResult<SalesOrderVO> result = PageResult.of(page, order -> {
+            SalesOrderVO vo = SalesOrderConverter.toVO(order, false);
+            vo.setCanApprove(approver && SalesOrderStatus.PENDING_APPROVAL.equals(order.getStatus()));
+            return vo;
+        });
         annotateItems(result.records());
         annotateWarehouses(result.records());
         return result;
@@ -153,11 +167,16 @@ public class SalesOrderService {
 
     /** 订单详情：主表 + 完整明细 */
     public SalesOrderVO detail(Long id) {
-        SalesOrderVO vo = SalesOrderConverter.toVO(getExisting(id));
+        SalesOrder order = getExisting(id);
+        SalesOrderVO vo = SalesOrderConverter.toVO(order, true);
         List<SalesOrderItem> items = itemsOf(id);
         vo.setItems(items.stream().map(SalesOrderConverter::toItemVO).toList());
         vo.setItemCount(items.size());
         vo.setProductSummary(SalesOrderConverter.summaryOf(items));
+        vo.setBelowRetail(hasBelowRetail(items));
+        SysUser me = currentUserService.require();
+        vo.setCanApprove(UserRole.canManage(me.getRole())
+                && SalesOrderStatus.PENDING_APPROVAL.equals(order.getStatus()));
         annotateWarehouses(List.of(vo));
         return vo;
     }
@@ -240,10 +259,13 @@ public class SalesOrderService {
         vo.setTotal(orderMapper.selectCount(null));
         vo.setPending(orderMapper.selectCount(Wrappers.<SalesOrder>lambdaQuery()
                 .eq(SalesOrder::getStatus, SalesOrderStatus.PENDING)));
+        vo.setPendingApproval(orderMapper.selectCount(Wrappers.<SalesOrder>lambdaQuery()
+                .eq(SalesOrder::getStatus, SalesOrderStatus.PENDING_APPROVAL)));
 
+        // 本月订单 / 销售额排除已取消与已驳回：取消 / 驳回的单没有产生实际成交
         List<SalesOrder> monthOrders = orderMapper.selectList(Wrappers.<SalesOrder>lambdaQuery()
                 .ge(SalesOrder::getOrderTime, monthStart)
-                .ne(SalesOrder::getStatus, SalesOrderStatus.CANCELLED));
+                .notIn(SalesOrder::getStatus, SalesOrderStatus.CANCELLED, SalesOrderStatus.REJECTED));
         vo.setMonthOrders(monthOrders.size());
         BigDecimal amount = monthOrders.stream()
                 .map(SalesOrder::getPayAmount)
@@ -274,17 +296,19 @@ public class SalesOrderService {
         SalesOrder order = new SalesOrder();
         order.setOrderNo(no);
         order.setChannel(channel);
-        // 录单即「待发货」；发货是另一个事实，必须再点一次，和物流单同一套口径
-        order.setStatus(SalesOrderStatus.PENDING);
         order.setOperator(user.getRealName());
         applyHeader(order, req);
 
         List<SalesOrderItem> items = buildItems(req.getItems());
         fillTotals(order, items);
+        // 任一行成交单价低于商品建议零售价 → 进入待审批，主管通过后才变成待发货
+        boolean belowRetail = hasBelowRetail(items);
+        order.setStatus(belowRetail ? SalesOrderStatus.PENDING_APPROVAL : SalesOrderStatus.PENDING);
 
         orderMapper.insert(order);
         saveItems(order.getId(), items);
-        log.info("新增订单 {}（{}）金额 {} 元", no, SalesChannel.labelOf(channel), order.getPayAmount());
+        log.info("新增订单 {}（{}）金额 {} 元，{}", no, SalesChannel.labelOf(channel), order.getPayAmount(),
+                belowRetail ? "含低于建议零售价的明细，状态：待审批" : "状态：待发货");
         return order.getId();
     }
 
@@ -308,11 +332,54 @@ public class SalesOrderService {
 
         List<SalesOrderItem> items = buildItems(req.getItems());
         fillTotals(order, items);
+        // 只有待发货可编辑；改完若出现低于零售价的明细 → 重新进入待审批，并清空旧审批留痕
+        boolean belowRetail = hasBelowRetail(items);
+        order.setStatus(belowRetail ? SalesOrderStatus.PENDING_APPROVAL : SalesOrderStatus.PENDING);
+        order.setApproveUserId(null);
+        order.setApproveUserName(null);
+        order.setApproveTime(null);
+        order.setApproveRemark(null);
         orderMapper.updateById(order);
 
         // 明细整体替换：先删后插，同一事务内，失败回滚不会留下半截数据
         itemMapper.delete(Wrappers.<SalesOrderItem>lambdaQuery().eq(SalesOrderItem::getOrderId, id));
         saveItems(id, items);
+    }
+
+    /**
+     * 低价单审批：通过 → 待发货（P）；驳回 → 已驳回（R，终态）。
+     * <p>
+     * 审批权只给主管级及以上（{@link UserRole#canManage}）：销售专员可录低价单但不能自审。
+     * 已通过 / 已驳回 / 已取消的单不允许再次审批；驳回必须写明原因。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void approve(Long id, SalesOrderApprovalRequest req) {
+        SysUser user = currentUserService.require();
+        if (!UserRole.canManage(user.getRole())) {
+            throw new BusinessException(ResultCode.FORBIDDEN, "只有主管级及以上可以审批订单");
+        }
+        SalesOrder order = getExisting(id);
+        if (!SalesOrderStatus.PENDING_APPROVAL.equals(order.getStatus())) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR,
+                    "订单当前是「" + SalesOrderStatus.labelOf(order.getStatus()) + "」，不需要审批");
+        }
+        boolean approved = Boolean.TRUE.equals(req.getApproved());
+        String remark = trimToNull(req.getRemark());
+        if (!approved && remark == null) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "驳回请填写原因");
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        String to = approved ? SalesOrderStatus.PENDING : SalesOrderStatus.REJECTED;
+        order.setStatus(to);
+        order.setApproveUserId(user.getId());
+        order.setApproveUserName(user.getRealName());
+        order.setApproveTime(now);
+        order.setApproveRemark(remark);
+        appendRemark(order, "[" + now.format(REMARK_TIME) + "] "
+                + (approved ? "审批通过" : "审批驳回") + (remark == null ? "" : "：" + remark));
+        orderMapper.updateById(order);
+        log.info("订单 {} 审批{}，操作人 {}", order.getOrderNo(), approved ? "通过" : "驳回", user.getRealName());
     }
 
     /**
@@ -328,6 +395,11 @@ public class SalesOrderService {
 
         String from = order.getStatus();
         String to = req.getStatus() == null ? null : req.getStatus().trim();
+        if (SalesOrderStatus.PENDING_APPROVAL.equals(from)
+                && (SalesOrderStatus.PENDING.equals(to) || SalesOrderStatus.REJECTED.equals(to))) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR,
+                    "待审批订单请使用「审批通过 / 审批驳回」，不能直接改状态");
+        }
         if (!SalesOrderStatus.canTransit(from, to)) {
             throw new BusinessException(ResultCode.BUSINESS_ERROR,
                     "订单当前是「" + SalesOrderStatus.labelOf(from) + "」，不能改成「"
@@ -552,11 +624,25 @@ public class SalesOrderService {
         sb.append(part);
     }
 
-    /** 明细入参 → 实体（小计在这里算，落库后即固定） */
+    /**
+     * 明细入参 → 实体（小计在这里算，落库后即固定）。
+     * <p>
+     * 顺带回查商品档案写建议零售价快照：前端传的单价可能被改，但零售价基准只认商品档案，
+     * 保证「是否低于零售价」的判定不被前端绕过；未关联商品 / 商品已删除 / 未设零售价时为 null。
+     */
     private List<SalesOrderItem> buildItems(List<SalesOrderItemRequest> requests) {
         if (requests == null || requests.isEmpty()) {
             throw new BusinessException(ResultCode.PARAM_INVALID, "请至少添加一款商品");
         }
+        Set<Long> productIds = requests.stream()
+                .map(SalesOrderItemRequest::getProductId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, FigureProduct> products = productIds.isEmpty()
+                ? Map.of()
+                : figureProductMapper.selectBatchIds(productIds).stream()
+                        .collect(Collectors.toMap(FigureProduct::getId, p -> p));
+
         List<SalesOrderItem> items = new ArrayList<>(requests.size());
         for (SalesOrderItemRequest req : requests) {
             SalesOrderItem item = new SalesOrderItem();
@@ -569,12 +655,21 @@ public class SalesOrderService {
                 throw new BusinessException(ResultCode.PARAM_INVALID, "「" + item.getProductName() + "」的件数至少为 1");
             }
             item.setUnitPrice(price.setScale(2, RoundingMode.HALF_UP));
+            FigureProduct product = req.getProductId() == null ? null : products.get(req.getProductId());
+            item.setRetailPrice(product == null || product.getRetailPrice() == null
+                    ? null
+                    : product.getRetailPrice().setScale(2, RoundingMode.HALF_UP));
             item.setQuantity(qty);
             item.setAmount(price.multiply(BigDecimal.valueOf(qty)).setScale(2, RoundingMode.HALF_UP));
             item.setRemark(trimToNull(req.getRemark()));
             items.add(item);
         }
         return items;
+    }
+
+    /** 明细里是否存在低于建议零售价的行（低价单审批触发条件） */
+    private static boolean hasBelowRetail(List<SalesOrderItem> items) {
+        return items != null && items.stream().anyMatch(SalesOrderConverter::isBelowRetail);
     }
 
     /**
@@ -636,6 +731,7 @@ public class SalesOrderService {
             List<SalesOrderItem> items = grouped.getOrDefault(vo.getId(), List.of());
             vo.setItemCount(items.size());
             vo.setProductSummary(SalesOrderConverter.summaryOf(items));
+            vo.setBelowRetail(hasBelowRetail(items));
         }
     }
 

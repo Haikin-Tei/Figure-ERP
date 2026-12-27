@@ -24,6 +24,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
@@ -295,6 +296,10 @@ public class FigureProductService {
         p.setImages(FigureProductConverter.join(req.getImages()));
         p.setStatus(req.getStatus() == null ? STATUS_ENABLED : req.getStatus());
         p.setRemark(blankToNull(req.getRemark()));
+        // 建议零售价：空表示不设参考价（录单选商品时不会自动带出单价，也不参与低价审批）
+        p.setRetailPrice(req.getRetailPrice() == null
+                ? null
+                : req.getRetailPrice().setScale(2, RoundingMode.HALF_UP));
     }
 
     private FigureProduct getExisting(Long id) {

@@ -1,5 +1,6 @@
 package com.figureerp.module.order.converter;
 
+import com.figureerp.common.util.PrivacyUtil;
 import com.figureerp.module.order.constant.SalesChannel;
 import com.figureerp.module.order.constant.SalesOrderStatus;
 import com.figureerp.module.order.entity.SalesOrder;
@@ -25,7 +26,19 @@ public final class SalesOrderConverter {
     private SalesOrderConverter() {
     }
 
+    /**
+     * 列表出参：客户电话只给掩码，明文不下发（避免列表接口一抓一大把完整手机号）。
+     */
     public static SalesOrderVO toVO(SalesOrder order) {
+        return toVO(order, false);
+    }
+
+    /**
+     * 实体 → 出参。
+     *
+     * @param exposePhone true 仅详情接口使用：返回完整客户电话；false 时 customerPhone 为 null
+     */
+    public static SalesOrderVO toVO(SalesOrder order, boolean exposePhone) {
         SalesOrderVO vo = new SalesOrderVO();
         vo.setId(order.getId());
         vo.setOrderNo(order.getOrderNo());
@@ -35,7 +48,8 @@ public final class SalesOrderConverter {
         vo.setStatusText(SalesOrderStatus.labelOf(order.getStatus()));
 
         vo.setCustomerName(order.getCustomerName());
-        vo.setCustomerPhone(order.getCustomerPhone());
+        vo.setCustomerPhone(exposePhone ? order.getCustomerPhone() : null);
+        vo.setCustomerPhoneMasked(PrivacyUtil.maskPhone(order.getCustomerPhone()));
         vo.setCustomerId(order.getCustomerId());
         vo.setWarehouseId(order.getWarehouseId());
         vo.setProvince(order.getProvince());
@@ -53,6 +67,10 @@ public final class SalesOrderConverter {
 
         vo.setShipTime(order.getShipTime());
         vo.setFinishTime(order.getFinishTime());
+        vo.setApproveUserId(order.getApproveUserId());
+        vo.setApproveUserName(order.getApproveUserName());
+        vo.setApproveTime(order.getApproveTime());
+        vo.setApproveRemark(order.getApproveRemark());
         vo.setOperator(order.getOperator());
         vo.setRemark(order.getRemark());
         vo.setCreateTime(order.getCreateTime());
@@ -63,6 +81,9 @@ public final class SalesOrderConverter {
         vo.setCanEdit(SalesOrderStatus.isEditable(status));
         vo.setCanDelete(SalesOrderStatus.isDeletable(status));
         vo.setCanCancel(SalesOrderStatus.isCancelable(status));
+        vo.setBelowRetail(false);
+        // 默认不可审批：只有待审批单 + Service 判定的主管级及以上才置 true
+        vo.setCanApprove(false);
         String next = SalesOrderStatus.nextOf(status);
         vo.setNextStatus(next);
         vo.setNextStatusText(next == null ? null : actionTextOf(next));
@@ -76,10 +97,26 @@ public final class SalesOrderConverter {
         vo.setProductName(item.getProductName());
         vo.setProductCode(item.getProductCode());
         vo.setUnitPrice(money(item.getUnitPrice()));
+        vo.setRetailPrice(item.getRetailPrice() == null ? null : money(item.getRetailPrice()));
+        vo.setBelowRetail(isBelowRetail(item));
         vo.setQuantity(item.getQuantity());
         vo.setAmount(money(item.getAmount()));
         vo.setRemark(item.getRemark());
         return vo;
+    }
+
+    /**
+     * 明细是否低于建议零售价。
+     * <p>
+     * 口径：商品有建议零售价（&gt; 0）且成交单价严格小于它才算低价；
+     * 未关联商品 / 商品未设零售价（null）不参与判定，避免历史单和未建档款被误判需审批。
+     */
+    public static boolean isBelowRetail(SalesOrderItem item) {
+        if (item == null || item.getRetailPrice() == null || item.getUnitPrice() == null) {
+            return false;
+        }
+        return item.getRetailPrice().signum() > 0
+                && item.getUnitPrice().compareTo(item.getRetailPrice()) < 0;
     }
 
     /**

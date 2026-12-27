@@ -223,7 +223,7 @@ const money = (n) => `¥${Number(n).toLocaleString('zh-CN', { minimumFractionDig
       createdId = created.id
       check(created.channel === 'PDD' && created.channelText === '拼多多', '渠道落库 PDD / 拼多多', `${created.channel} / ${created.channelText}`)
       check(created.customerId == null, '清空关联大客户后以散客下单', String(created.customerId))
-      check(created.customerPhone === '13800001111', '客户电话落库正确', created.customerPhone)
+      check(!('customerPhone' in created) && created.customerPhoneMasked === '138****1111', '列表接口不下发明文电话、只给掩码', String(created.customerPhoneMasked))
       check(created.province === '广东省' && created.city === '深圳市' && created.district === '南山区', '省市区三段落库正确', `${created.province} / ${created.city} / ${created.district}`)
       check(created.addressDetail === DETAIL, '门牌号落库正确', created.addressDetail)
       check(created.receiverAddress === `广东省 深圳市 南山区 ${DETAIL}`, '完整地址由后端拼好', created.receiverAddress)
@@ -238,6 +238,8 @@ const money = (n) => `¥${Number(n).toLocaleString('zh-CN', { minimumFractionDig
       const items = detail?.data?.items || []
       const itemA = items.find((i) => i.productName.includes('波奇'))
       const itemB = items.find((i) => i.productName === PRODUCT2)
+      check(detail?.data?.customerPhone === '13800001111', '客户电话落库正确（详情返回完整号码）', detail?.data?.customerPhone)
+      check(Number(itemA?.retailPrice) === 399 && itemA?.belowRetail === false, '第 1 行快照建议零售价且按零售价成交不触发审批', itemA ? `${itemA.retailPrice} / ${itemA.belowRetail}` : '缺')
       check(items.length === 2, '详情接口返回 2 行明细', `${items.length} 行`)
       check(!!itemA && itemA.unitPrice === 399 && itemA.quantity === 1 && itemA.amount === 399, '第 1 行商品 / 单价 / 件数 / 小计正确', itemA ? `${itemA.productName} × ${itemA.quantity} = ${itemA.amount}` : '缺')
       check(!!itemA && !!itemA.productId && !!itemA.productCode, '第 1 行保留关联商品与 SKU', itemA ? `productId=${itemA.productId} sku=${itemA.productCode}` : '')

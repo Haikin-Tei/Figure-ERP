@@ -33,6 +33,7 @@ import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -373,8 +374,44 @@ public class StockService {
     }
 
     /**
+     * 只读预估转储成本：不改库存，口径与 {@link #applyTransfer} 完全一致。
+     * <p>
+     * 新建申请 / 审核通过时调用：校验源库位库存是否足够（不足抛 1000，错误文案与完成时一致），
+     * 并把按当前源库位均价算出的预估 unitCost / amount 填进明细对象（不落库）。
+     * 真正转储完成时 {@code applyTransfer} 会按当时均价重新计算并覆盖。
+     * </p>
+     */
+    public void estimateTransfer(TransferOrder order, List<TransferItem> items) {
+        if (items == null || items.isEmpty()) {
+            return;
+        }
+        for (TransferItem item : items) {
+            int qty = item.getQuantity() == null ? 0 : item.getQuantity();
+            if (qty <= 0) {
+                continue;
+            }
+            Stock from = findRow(item.getProductId(), order.getFromWarehouseId(), order.getFromShelfId());
+            int available = from == null || from.getQuantity() == null ? 0 : from.getQuantity();
+            if (available < qty) {
+                throw new BusinessException(ResultCode.BUSINESS_ERROR,
+                        "「" + item.getProductName() + "」在源库位只有 " + available + " 件，不够转储 " + qty + " 件");
+            }
+            BigDecimal fromCost = from.getTotalCost() == null ? BigDecimal.ZERO : from.getTotalCost();
+            BigDecimal moveCost = (qty == available)
+                    ? fromCost
+                    : fromCost.multiply(BigDecimal.valueOf(qty))
+                    .divide(BigDecimal.valueOf(available), 2, RoundingMode.HALF_UP);
+            item.setUnitCost(moveCost.divide(BigDecimal.valueOf(qty), 2, RoundingMode.HALF_UP));
+            item.setAmount(moveCost);
+            // 转储是库内移库，不改变货物的「最近入库时间」：把源库位的时间快照存到明细上
+            item.setLastInboundTime(from.getLastInboundTime());
+        }
+    }
+
+    /**
      * 转储：源库位减、目标库位加，库存总量不变，成本按源库位均价结转。
-     * <p>由 {@code TransferService.create} 在同一事务内调用，任一明细库存不足则整单回滚。</p>
+     * <p>由 {@code TransferService.complete} 在同一事务内调用（转储完成后才真正动库存），
+     * 任一明细库存不足则整单回滚。</p>
      */
     @Transactional(rollbackFor = Exception.class)
     public void applyTransfer(TransferOrder order, List<TransferItem> items) {
@@ -401,6 +438,9 @@ public class StockService {
                     .divide(BigDecimal.valueOf(available), 2, RoundingMode.HALF_UP);
             item.setUnitCost(moveCost.divide(BigDecimal.valueOf(qty), 2, RoundingMode.HALF_UP));
             item.setAmount(moveCost);
+            // 移库不改货的「最近入库时间」：快照写回明细（作废回滚时据此还原源库位），随库存行带过去
+            LocalDateTime fromLastInbound = from.getLastInboundTime();
+            item.setLastInboundTime(fromLastInbound);
 
             // 源：减
             int remain = available - qty;
@@ -425,16 +465,23 @@ public class StockService {
                 stock.setShelfId(order.getToShelfId());
                 stock.setQuantity(qty);
                 stock.setTotalCost(moveCost);
+                // 目标库位新建行沿用源库位最近入库时间，库位明细的「最近入库 / 在库时间」不因转储消失
+                stock.setLastInboundTime(fromLastInbound);
                 stockMapper.insert(stock);
             } else {
                 int oldQty = to.getQuantity() == null ? 0 : to.getQuantity();
                 BigDecimal oldCost = to.getTotalCost() == null ? BigDecimal.ZERO : to.getTotalCost();
-                stockMapper.update(null, Wrappers.<Stock>lambdaUpdate()
+                LambdaUpdateWrapper<Stock> toUpdate = Wrappers.<Stock>lambdaUpdate()
                         .eq(Stock::getId, to.getId())
                         .set(Stock::getQuantity, oldQty + qty)
                         .set(Stock::getTotalCost, oldCost.add(moveCost))
                         .set(Stock::getProductName, item.getProductName())
-                        .set(Stock::getProductCode, item.getProductCode()));
+                        .set(Stock::getProductCode, item.getProductCode());
+                // 目标行本身已有最近入库时间的不动（转储不是入库）；历史空值才补源库位的
+                if (to.getLastInboundTime() == null && fromLastInbound != null) {
+                    toUpdate.set(Stock::getLastInboundTime, fromLastInbound);
+                }
+                stockMapper.update(null, toUpdate);
             }
             log.info("转储: 商品={} 数量={} 成本={} 源仓库={}/{} → 目标仓库={}/{}",
                     item.getProductId(), qty, moveCost,
@@ -468,6 +515,10 @@ public class StockService {
                         "「" + item.getProductName() + "」在目标库位只剩 " + available + " 件，"
                                 + "转储后被出库或再次转走了，请先处理后续单据再作废本单");
             }
+            // 原始「最近入库时间」优先取完成时存在明细上的快照；补丁前完成的旧单没有快照，退回取目标行的
+            LocalDateTime originLastInbound = item.getLastInboundTime() != null
+                    ? item.getLastInboundTime()
+                    : (to == null ? null : to.getLastInboundTime());
             int remain = available - qty;
             if (remain <= 0) {
                 stockMapper.deleteById(to.getId());
@@ -490,14 +541,20 @@ public class StockService {
                 stock.setShelfId(order.getFromShelfId());
                 stock.setQuantity(qty);
                 stock.setTotalCost(backCost);
+                // 回滚新建源行时还原原来的最近入库时间（转储前源行被整行转空删掉过）
+                stock.setLastInboundTime(originLastInbound);
                 stockMapper.insert(stock);
             } else {
                 int oldQty = from.getQuantity() == null ? 0 : from.getQuantity();
                 BigDecimal oldCost = from.getTotalCost() == null ? BigDecimal.ZERO : from.getTotalCost();
-                stockMapper.update(null, Wrappers.<Stock>lambdaUpdate()
+                LambdaUpdateWrapper<Stock> fromUpdate = Wrappers.<Stock>lambdaUpdate()
                         .eq(Stock::getId, from.getId())
                         .set(Stock::getQuantity, oldQty + qty)
-                        .set(Stock::getTotalCost, oldCost.add(backCost)));
+                        .set(Stock::getTotalCost, oldCost.add(backCost));
+                if (from.getLastInboundTime() == null && originLastInbound != null) {
+                    fromUpdate.set(Stock::getLastInboundTime, originLastInbound);
+                }
+                stockMapper.update(null, fromUpdate);
             }
             log.info("转储作废回滚: 商品={} 数量={} 成本={}", item.getProductId(), qty, backCost);
         }
@@ -623,7 +680,12 @@ public class StockService {
         };
     }
 
-    /** 同一手办 + 同一仓库 + 同一货架 的库存行 */
+    /**
+     * 同一手办 + 同一仓库 + 同一货架 的库存行。
+     * <p>库存表在历史数据里可能残留同一库位同款的多行记录，这里按 id 升序取首行：
+     * 与前端转储下拉（/stock/rows 按 productId、id 升序去重取第一行）保同一口径，
+     * 避免「界面显示 4 件、提交却报只有 2 件」。</p>
+     */
     private Stock findRow(Long productId, Long warehouseId, Long shelfId) {
         LambdaQueryWrapper<Stock> w = Wrappers.<Stock>lambdaQuery()
                 .eq(Stock::getProductId, productId)
@@ -634,6 +696,7 @@ public class StockService {
         } else {
             w.eq(Stock::getShelfId, shelfId);
         }
+        w.orderByAsc(Stock::getId);
         return stockMapper.selectOne(w.last("LIMIT 1"));
     }
 

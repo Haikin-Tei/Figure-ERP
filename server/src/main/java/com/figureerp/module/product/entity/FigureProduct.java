@@ -85,4 +85,13 @@ public class FigureProduct extends BaseEntity {
 
     /** 1 启用 / 0 停用 */
     private Integer status;
+
+    /**
+     * 建议零售价（元），可空。
+     * <p>
+     * 录单选择商品时带出为成交单价；成交单价低于它时订单进入「待审批」。
+     * {@code ALWAYS} 策略让编辑时清空零售价能真正写成 NULL。
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private BigDecimal retailPrice;
 }

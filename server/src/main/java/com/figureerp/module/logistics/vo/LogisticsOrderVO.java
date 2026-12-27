@@ -34,6 +34,18 @@ public class LogisticsOrderVO {
     @Schema(description = "快递运单号")
     private String waybillNo;
 
+    @Schema(description = "来源类型：S 销售订单 / T 转储（预留）/ 空为手工或历史单")
+    private String sourceType;
+
+    @Schema(description = "来源类型文案：销售订单 / 转储单 / 手工单")
+    private String sourceTypeText;
+
+    @Schema(description = "来源单据 id（如 sales_order.id）")
+    private Long sourceId;
+
+    @Schema(description = "来源单号快照，如 SO202612010001")
+    private String sourceNo;
+
     @Schema(description = "状态：C 已创建 / T 运输中 / A 已到达 / X 已取消")
     private String status;
 

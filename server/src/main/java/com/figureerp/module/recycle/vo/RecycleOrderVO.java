@@ -22,14 +22,20 @@ public class RecycleOrderVO {
     @Schema(description = "回收单号")
     private String recycleNo;
 
+    @Schema(description = "展示图片 URL（可空；列表缩略图与详情共用）")
+    private String imageUrl;
+
     @Schema(description = "关联大客户 id；散客为空")
     private Long customerId;
 
     @Schema(description = "客户姓名 / 称呼")
     private String customerName;
 
-    @Schema(description = "客户电话")
+    @Schema(description = "完整客户电话：仅 REC-04 详情返回；REC-01 列表不下发，恒为 null")
     private String customerPhone;
+
+    @Schema(description = "打码客户电话（保留前 3 后 4，如 138****8001），列表与详情都返回")
+    private String customerPhoneMasked;
 
     @Schema(description = "回收商品名称 / 描述")
     private String itemName;

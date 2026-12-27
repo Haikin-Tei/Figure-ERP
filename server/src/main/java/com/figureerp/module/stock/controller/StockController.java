@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * 库存查询接口（库存管理 → 手办列表 页面使用）。
+ * 库存查询接口（库存管理 → 手办库存列表 页面使用）。
  * <p>
  * 只读：库存由出入库单确认 / 作废 / 转储驱动，不提供手工维护接口。
  * 查询对所有登录用户开放。

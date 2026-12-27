@@ -37,6 +37,14 @@ public class SalesOrderItem extends BaseEntity {
     /** 成交单价（元） */
     private BigDecimal unitPrice;
 
+    /**
+     * 下单时商品建议零售价快照（元），可空。
+     * <p>
+     * 后端保存时按 product_id 回查商品档案写入；成交单价低于它即触发订单审批。
+     * 未关联商品或商品未设零售价时为 null（不参与低价判定）。
+     */
+    private BigDecimal retailPrice;
+
     /** 件数，必须大于 0 */
     private Integer quantity;
 

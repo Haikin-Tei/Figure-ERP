@@ -15,8 +15,8 @@
         </div>
       </div>
       <p class="page-desc">
-        记录直播间一口价拍出的拍品：拍品多为二手（选成色），也可以是全新；一件一单，只记成交、不扣库存。
-        成交金额 = 一口价 × 件数，保存后由后端重算；新单状态为「待发货」，之后可在「拍卖订单」里发货 / 完成 / 取消。
+        记录直播间一口价拍出的拍品：可上传一张展示图片方便辨认，拍品区分二手 / 全新，产品状态支持多选（全新未拆 / 已拆未摆 / 已摆无盒 / 有损缺件）；
+        一件一单，只记成交、不扣库存。成交金额 = 一口价 × 件数，保存后由后端重算；新单状态为「待发货」，之后可在「拍卖订单」里发货 / 完成 / 取消。
       </p>
 
       <!-- 只读角色直接输网址进来时的兜底提示（路由守卫已先拦一道） -->
@@ -77,28 +77,62 @@
               />
             </el-form-item>
 
+            <el-form-item label="展示图片" prop="imageUrl">
+              <div class="image-uploader">
+                <el-image
+                  v-if="form.imageUrl"
+                  :src="form.imageUrl"
+                  :preview-src-list="[form.imageUrl]"
+                  preview-teleported
+                  fit="cover"
+                  class="image-preview"
+                />
+                <div v-else class="image-preview image-empty">暂无图片</div>
+                <div class="image-actions">
+                  <el-upload
+                    :show-file-list="false"
+                    :http-request="uploadImage"
+                    :before-upload="beforeImageUpload"
+                    accept="image/jpeg,image/png,image/gif,image/webp"
+                  >
+                    <el-button size="small" :loading="imageUploading">
+                      {{ form.imageUrl ? '更换图片' : '上传图片' }}
+                    </el-button>
+                  </el-upload>
+                  <el-button v-if="form.imageUrl" size="small" text type="danger" @click="form.imageUrl = ''">
+                    移除
+                  </el-button>
+                </div>
+                <div class="form-tip">
+                  拍品实拍图 / 官方图均可，用于列表快速辨认是哪一件二手拍品；JPG / PNG / WEBP，单张不超过 5MB。
+                </div>
+              </div>
+            </el-form-item>
+
             <div class="form-grid">
               <el-form-item label="拍品类型" prop="secondHand">
-                <el-radio-group v-model="form.secondHand" @change="onSecondHandChange">
+                <el-radio-group v-model="form.secondHand">
                   <el-radio-button :value="true">二手拍品</el-radio-button>
                   <el-radio-button :value="false">全新拍品</el-radio-button>
                 </el-radio-group>
               </el-form-item>
-              <el-form-item v-if="form.secondHand" label="拍品成色" prop="itemCondition">
+              <el-form-item label="产品状态" prop="productStatuses">
                 <el-select
-                  v-model="form.itemCondition"
+                  v-model="form.productStatuses"
+                  multiple
+                  collapse-tags
+                  collapse-tags-tooltip
                   clearable
+                  filterable
                   :loading="dictLoading"
-                  placeholder="选择成色（可空）"
+                  placeholder="可多选：全新未拆 / 已拆未摆 / 已摆无盒 / 有损缺件"
                   style="width: 100%"
                 >
                   <el-option v-for="item in conditionOptions" :key="item.code" :label="item.label" :value="item.code" />
                 </el-select>
               </el-form-item>
-              <el-form-item v-else label="拍品成色">
-                <el-input disabled model-value="全新拍品不记成色" />
-              </el-form-item>
             </div>
+            <div class="form-tip">产品状态可多选（如「已拆未摆 + 有损缺件」）；全新 / 二手拍品都可以选，也可留空。</div>
 
             <div class="form-grid">
               <el-form-item label="关联商品">
@@ -266,8 +300,26 @@
               <span class="summary-value">{{ form.productName.trim() || '未填写' }}</span>
             </div>
             <div class="summary-row">
+              <span class="summary-label">展示图片</span>
+              <span class="summary-value">
+                <el-image
+                  v-if="form.imageUrl"
+                  :src="form.imageUrl"
+                  :preview-src-list="[form.imageUrl]"
+                  preview-teleported
+                  fit="cover"
+                  class="summary-thumb"
+                />
+                <span v-else class="summary-empty">未上传</span>
+              </span>
+            </div>
+            <div class="summary-row">
               <span class="summary-label">拍品类型</span>
-              <span class="summary-value">{{ typeSummary }}</span>
+              <span class="summary-value">{{ form.secondHand ? '二手拍品' : '全新拍品' }}</span>
+            </div>
+            <div class="summary-row">
+              <span class="summary-label">产品状态</span>
+              <span class="summary-value">{{ statusSummary }}</span>
             </div>
             <div class="summary-row">
               <span class="summary-label">一口价 × 件数</span>
@@ -333,6 +385,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import axios from 'axios'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Back, Check, CirclePlus, EditPen, RefreshLeft } from '@element-plus/icons-vue'
 import {
@@ -347,6 +400,7 @@ import { getKeyCustomerOptionsApi, type KeyCustomerOption } from '@/api/customer
 import { pageProductsApi, type FigureProduct } from '@/api/product'
 import { pageWarehousesApi, type Warehouse } from '@/api/warehouse'
 import { areaLabelsOf, codesOfNames, joinAddress, loadAreaOptions, parseAddress, type AreaOption } from '@/utils/chinaArea'
+import { getToken } from '@/utils/auth'
 import { useUserStore } from '@/stores/user'
 import { canMaintainSalesOrder } from '@/utils/role'
 
@@ -370,7 +424,7 @@ const editingId = computed<number | null>(() => {
 })
 const isEdit = computed(() => editingId.value !== null)
 
-/* ==================== 字典（拍品成色） ==================== */
+/* ==================== 字典（产品状态选项） ==================== */
 
 const dictLoading = ref(false)
 const conditionDict = ref<Record<string, string>>({})
@@ -401,13 +455,14 @@ const loadedStatusText = ref('')
 
 const form = reactive({
   auctionNo: '',
+  imageUrl: '',
   auctionSession: '',
   auctionTime: nowString(),
   productId: null as number | null,
   productName: '',
   productCode: '',
   secondHand: true,
-  itemCondition: '',
+  productStatuses: [] as string[],
   price: 0 as number | undefined,
   quantity: 1,
   customerId: null as number | null,
@@ -419,11 +474,44 @@ const form = reactive({
   remark: ''
 })
 
-/** 切换成全新时清空成色：全新拍品不记成色（与后端口径一致） */
-function onSecondHandChange() {
-  if (!form.secondHand) {
-    form.itemCondition = ''
-    formRef.value?.clearValidate(['itemCondition'])
+/* ==================== 展示图片上传（复用商品图片上传接口 /api/product/upload） ==================== */
+
+const imageUploading = ref(false)
+
+function beforeImageUpload(file: File) {
+  if (!file.type.startsWith('image/')) {
+    ElMessage.error('只能上传图片文件')
+    return false
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    ElMessage.error('图片不能超过 5MB')
+    return false
+  }
+  return true
+}
+
+async function uploadImage(options: any) {
+  const fd = new FormData()
+  fd.append('file', options.file)
+  imageUploading.value = true
+  try {
+    const resp = await axios.post('/api/product/upload', fd, {
+      headers: { Authorization: `Bearer ${getToken() ?? ''}` }
+    })
+    const body = resp.data
+    if (body && body.code === 200) {
+      form.imageUrl = body.data
+      options.onSuccess?.(body.data)
+      ElMessage.success('图片上传成功')
+    } else {
+      options.onError?.(new Error(body?.message || '上传失败'))
+      ElMessage.error(body?.message || '图片上传失败')
+    }
+  } catch (e: any) {
+    options.onError?.(e)
+    ElMessage.error(e?.response?.data?.message || '图片上传失败，请重试')
+  } finally {
+    imageUploading.value = false
   }
 }
 
@@ -565,13 +653,17 @@ const productSelectOptions = computed(() => {
   return productOptions.value
 })
 
-/** 选中商品后回填名称 / SKU，一口价仍由人手填（商品档案不带售价） */
+/** 选中商品后回填名称 / SKU；若还没上传展示图则带出商品首张已上传图片（跳过 blob: 临时地址） */
 function handlePickProduct() {
   if (!form.productId) return
   const product = productSelectOptions.value.find((p) => p.id === form.productId)
   if (!product) return
   form.productName = product.name
   form.productCode = product.code || ''
+  if (!form.imageUrl && Array.isArray(product.images)) {
+    const first = product.images.find((u) => typeof u === 'string' && u.startsWith('/uploads/'))
+    if (first) form.imageUrl = first
+  }
   formRef.value?.clearValidate(['productName'])
 }
 
@@ -648,10 +740,9 @@ const totalPreview = computed(() => {
   return Math.max(0, Math.round(price * qty * 100) / 100)
 })
 
-const typeSummary = computed(() => {
-  if (!form.secondHand) return '全新拍品'
-  const conditionLabel = form.itemCondition ? conditionDict.value[form.itemCondition] || form.itemCondition : ''
-  return conditionLabel ? `二手拍品 · ${conditionLabel}` : '二手拍品'
+const statusSummary = computed(() => {
+  const labels = form.productStatuses.map((code) => conditionDict.value[code] || code)
+  return labels.length ? labels.join('、') : '未选择'
 })
 
 /* ==================== 编辑回填 ==================== */
@@ -678,13 +769,14 @@ async function fillAddress(data: AuctionOrder) {
 
 function applyToForm(data: AuctionOrder) {
   form.auctionNo = data.auctionNo
+  form.imageUrl = data.imageUrl || ''
   form.auctionSession = data.auctionSession || ''
   form.auctionTime = formatTime(data.auctionTime)
   form.productId = data.productId ?? null
   form.productName = data.productName || ''
   form.productCode = data.productCode || ''
   form.secondHand = data.secondHand !== false
-  form.itemCondition = data.itemCondition || ''
+  form.productStatuses = Array.isArray(data.productStatuses) ? [...data.productStatuses] : []
   form.price = Number(data.price) || 0
   form.quantity = Number(data.quantity) || 1
   form.customerId = data.customerId ?? null
@@ -732,13 +824,14 @@ async function loadDetail(id: number) {
 
 function resetForm() {
   form.auctionNo = ''
+  form.imageUrl = ''
   form.auctionSession = ''
   form.auctionTime = nowString()
   form.productId = null
   form.productName = ''
   form.productCode = ''
   form.secondHand = true
-  form.itemCondition = ''
+  form.productStatuses = []
   form.price = 0
   form.quantity = 1
   form.customerId = null
@@ -778,13 +871,14 @@ async function handleSubmit() {
 
   const payload: AuctionOrderSaveParams = {
     auctionNo: form.auctionNo.trim() || undefined,
+    imageUrl: form.imageUrl.trim() || null,
     auctionSession: form.auctionSession.trim() || undefined,
     auctionTime: form.auctionTime,
     productId: form.productId ?? null,
     productName: form.productName.trim(),
     productCode: form.productCode.trim() || undefined,
     secondHand: form.secondHand,
-    itemCondition: form.secondHand ? form.itemCondition || undefined : undefined,
+    productStatuses: [...form.productStatuses],
     price: Number(form.price) || 0,
     quantity: Number(form.quantity) || 1,
     customerId: form.customerId ?? undefined,
@@ -935,6 +1029,59 @@ onMounted(async () => {
   font-size: 12px;
   color: #a8abb2;
   line-height: 1.6;
+}
+
+/* 展示图片上传 */
+.image-uploader {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.image-preview {
+  flex: 0 0 auto;
+  width: 78px;
+  height: 78px;
+  border-radius: 6px;
+  border: 1px dashed #dcdfe6;
+  overflow: hidden;
+}
+
+.image-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: #c0c4cc;
+  background: #fafcff;
+}
+
+.image-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.image-uploader .form-tip {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.summary-thumb {
+  display: inline-block;
+  width: 44px;
+  height: 44px;
+  border-radius: 6px;
+  border: 1px solid #eef1f6;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.summary-empty {
+  color: #a8abb2;
+  font-size: 12px;
 }
 
 /* 发货地址：仓库下拉 + 仓库地址 */

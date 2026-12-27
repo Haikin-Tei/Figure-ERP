@@ -1,8 +1,8 @@
 # 接口契约（API Contract）
 
 > 适用代码：`server/`（Spring Boot 4.1.2 + MyBatis-Plus）
-> 文档版本：**v2.30**
-> 最后更新：2026-12-22
+> 文档版本：**v2.39**
+> 最后更新：2026-12-27
 > 在线调试：`http://localhost:8080/swagger-ui.html`（字段中文说明与本文一致，本文额外记录了权限、错误码与业务规则）
 
 本文档是前后端之间的**唯一约定来源**。前端按本文对接，后端按本文实现；两者不一致时，以本文为准并立即修正代码或文档。
@@ -15,7 +15,7 @@
 
 1. §2 接口总览表（增 / 删 / 改行）
 2. §3~§11 对应接口详情（共享结构、入参、出参、权限、错误码、示例）
-3. §20 变更记录（新增一行，并把顶部「文档版本 / 最后更新」一起改掉）
+3. §21 变更记录（新增一行，并把顶部「文档版本 / 最后更新」一起改掉）
 
 触发条件（命中任意一条就要改文档）：
 
@@ -140,6 +140,10 @@
 | 提交价格变更单（新增 / 改价 / 删价 / 启停 / 批量） | ✓ | 仅物流主管 | 仅物流专员 |
 | 审批价格变更单 | ✓ 不可审自己提交的，可审 level 2 与 level 3 | 仅能审 `requiredLevel=2` 的单（即物流专员提的），不可审自己提交的 | ✗ |
 | 撤销自己提交的价格变更单 | ✓ | 仅物流主管 | 仅物流专员 |
+| 物流单任务列表（销售待发货 / 退货待接收 / 物流单）查询、统计 | ✓ | ✓ | ✓ |
+| 销售订单发货物流（生成物流单 + 销售单转已发货） | ✓ | 仅物流主管 | 仅物流专员 |
+| 物流单编辑 / 状态流转 / 取消 / 删除 | ✓ | 仅物流主管 | 仅物流专员 |
+| 退货（回收单）确认接收 | ✓ | ✓ | 仅销售专员 / 物流专员 |
 | 手办商品查询、详情、图片访问 | ✓ | ✓ | ✓ |
 | 手办商品增删改 / 启停 | ✓ | ✓ | ✗ |
 | 上传商品图片 | ✓ | ✓ | ✓ |
@@ -150,7 +154,8 @@
 | 出入库记录查询 / 详情 / 统计 / 字典 | ✓ | ✓ | ✓ |
 | 出入库单增删改 / 确认入库 / 作废 | ✓ | ✓ | ✗ |
 | 转储查询 / 详情 / 统计 / 字典 | ✓ | ✓ | ✓ |
-| 新建转储 / 作废转储 | ✓ | ✓ | ✗ |
+| 新建转储申请 / 审核转储 / 作废转储 | ✓ | ✓ | ✗ |
+| 完成转储（转储中 → 已转储） | ✓ | 仅物流主管 | 仅物流专员 |
 | 某库位的库存行（出库 / 转储选货） | ✓ | ✓ | ✓ |
 | ACG 作品查询、详情、趋势、下拉选项、选品分析 | ✓ | ✓ | ✓ |
 | ACG 作品增删改 / 启停 | ✓ | ✓ | ✗ |
@@ -178,6 +183,7 @@
 > **角色在员工录入时必填**（`USER-03`）：数据库 `sys_user.role` 为 `NOT NULL` 且无默认值，后端按 `UserRole` 枚举校验，空值返回 `1003 请选择角色`，非法值返回 `1003 角色不合法`。
 > **物流价格是层级判断的例外**：价格维护页只对 `LOGISTICS_STAFF` / `LOGISTICS_MANAGER` / `ADMIN` / `GM` 这四个**角色编码**开放，不按层级 —— 物流专员虽然只是执行级（level 1），但价格变更正是他发起的，用 `level >= 2` 会把他挡在门外；反过来，其他部门的 level 2 主管也不该看到物流的价目表。
 > 前端 `canMaintainLogisticsPrice()`、菜单 `roles`、路由 `meta.roles`、后端 `requireMaintainer()` 四处用的是同一份角色清单。
+> **物流单写操作与确认接收同样按角色编码放行**：混合任务列表查询（`LOD-01`~`LOD-04`、`LOD-09`、`LOD-10`）对所有登录用户开放；发货物流与物流单写操作（`LOD-05`~`LOD-08`、`LOD-11`）只给 `LOGISTICS_STAFF` / `LOGISTICS_MANAGER` / `ADMIN` / `GM`（前端 `LOGISTICS_ORDER_ROLES` / `canMaintainLogisticsOrder()`，后端 `requireOperator()`）；确认接收（`LOD-12`）额外放行 `SALES_STAFF` / `SALES_MANAGER` 与主管级及以上（与回收单写权限 `RecycleOrderService#requireWriter` 同口径）。
 
 保护规则（违反返回 `1000`）：不能删除自己、不能停用自己、不能改自己的角色、系统必须保留至少一个启用状态的管理级账号（管理员或总经理）。
 
@@ -212,7 +218,7 @@
 
 ## 2. 接口总览
 
-共 **214** 个接口。「权限」列中「登录用户」= 任意已登录账号。
+共 **229** 个接口。「权限」列中「登录用户」= 任意已登录账号。
 
 | ID | 模块 | 方法 | 路径 | 名称 | 权限 | 入参 | 出参 |
 |---|---|---|---|---|---|---|---|
@@ -279,6 +285,10 @@
 | LOD-06 | 物流 | PUT | `/api/logistics/orders/{id}` | 编辑物流单（仅已创建） | 物流岗 + 管理级 | `id` + `LogisticsOrderSaveRequest` | — |
 | LOD-07 | 物流 | PUT | `/api/logistics/orders/{id}/status` | 物流单状态流转（发货/到达/取消） | 物流岗 + 管理级 | `id` + `LogisticsOrderStatusRequest` | — |
 | LOD-08 | 物流 | DELETE | `/api/logistics/orders/{id}` | 删除物流单（仅已创建） | 物流岗 + 管理级 | `id` | — |
+| LOD-09 | 物流 | GET | `/api/logistics/orders/tasks` | 混合任务列表（销售待发货 / 退货待接收 / 物流单） | 登录用户 | `LogisticsTaskQuery` | `PageResult<LogisticsTaskVO>` |
+| LOD-10 | 物流 | GET | `/api/logistics/orders/tasks/summary` | 混合任务统计卡 | 登录用户 | — | `LogisticsTaskSummaryVO` |
+| LOD-11 | 物流 | POST | `/api/logistics/orders/ship` | 销售订单发货物流（生成物流单 + 销售单转已发货） | 物流岗 + 管理级 | `LogisticsShipRequest` | `Long` |
+| LOD-12 | 物流 | POST | `/api/logistics/orders/returns/{id}/receive` | 退货（回收单）确认接收 | 物流岗 / 销售岗 / 主管级及以上 | `id` + `LogisticsReceiveRequest` | — |
 | PRO-01 | 商品 | GET | `/api/product/page` | 分页查询手办商品 | 登录用户 | `FigureProductQuery` | `PageResult<FigureProductVO>` |
 | PRO-02 | 商品 | GET | `/api/product/{id}` | 商品详情 | 登录用户 | `id` | `FigureProductVO` |
 | PRO-03 | 商品 | POST | `/api/product` | 新增商品 | 主管级及以上 | `FigureProductSaveRequest` | `Long` |
@@ -315,8 +325,10 @@
 | TR-02 | 转储 | GET | `/api/transfer/{id}` | 转储单详情（含明细） | 登录用户 | `id` | `TransferOrderVO` |
 | TR-03 | 转储 | GET | `/api/transfer/summary` | 转储统计 | 登录用户 | — | `TransferSummaryVO` |
 | TR-04 | 转储 | GET | `/api/transfer/dicts` | 转储状态字典 | 登录用户 | — | `Map` |
-| TR-05 | 转储 | POST | `/api/transfer` | 新建转储（一步生效，两端库存同时变动） | 主管级及以上 | `TransferSaveRequest` | `Long` |
-| TR-06 | 转储 | PUT | `/api/transfer/{id}/cancel` | 作废转储（两端库存回滚） | 主管级及以上 | `id` | — |
+| TR-05 | 转储 | POST | `/api/transfer` | 新建转储申请（落待审核，不动库存） | 主管级及以上 | `TransferSaveRequest` | `Long` |
+| TR-06 | 转储 | PUT | `/api/transfer/{id}/cancel` | 作废转储（转储中直接作废；已转储双向回滚） | 主管级及以上 | `id` | — |
+| TR-07 | 转储 | PUT | `/api/transfer/{id}/approve` | 审核转储（通过 → 转储中 / 驳回 → 已驳回） | 主管级及以上 | `id` + `TransferApproveRequest` | — |
+| TR-08 | 转储 | PUT | `/api/transfer/{id}/complete` | 完成转储（搬库存并生成台账） | 物流岗或管理级 | `id` | — |
 | ACG-01 | ACG | GET | `/api/acg/page` | 分页查询作品 | 登录用户 | `AcgWorkQuery` | `PageResult<AcgWorkVO>` |
 | ACG-02 | ACG | GET | `/api/acg/{id}` | 作品详情 | 登录用户 | `id` | `AcgWorkVO` |
 | ACG-03 | ACG | POST | `/api/acg` | 新增作品 | 主管级及以上 | `AcgWorkSaveRequest` | `Long` |
@@ -374,6 +386,7 @@
 | ORD-07 | 订单 | PUT | `/api/orders/{id}/status` | 订单状态流转 | 销售岗 / 主管级及以上 | `id` + `SalesOrderStatusRequest` | — |
 | ORD-08 | 订单 | DELETE | `/api/orders/{id}` | 删除订单 | 销售岗 / 主管级及以上 | `id` | — |
 | ORD-09 | 订单 | GET | `/api/orders/purchase-history/{customerId}` | 大客户购买记录 | 登录用户 | `customerId` | `CustomerPurchaseHistoryVO` |
+| ORD-10 | 订单 | PUT | `/api/orders/{id}/approval` | 订单审批（低价单通过 / 驳回） | 主管级及以上 | `id` + `SalesOrderApprovalRequest` | — |
 | CUS-01 | 大客户 | GET | `/api/customer/page` | 分页查询大客户 | 登录用户 | `KeyCustomerQuery` | `PageResult<KeyCustomerVO>` |
 | CUS-02 | 大客户 | GET | `/api/customer/summary` | 大客户统计 | 登录用户 | — | `KeyCustomerSummaryVO` |
 | CUS-03 | 大客户 | GET | `/api/customer/dicts` | 维护状态字典 | 登录用户 | — | `Map` |
@@ -430,6 +443,14 @@
 | PRS-06 | 预售订单 | PUT | `/api/presale-orders/{id}` | 编辑预售订单 | 销售岗 / 主管级及以上 | `id` + `PresaleOrderSaveRequest` | — |
 | PRS-07 | 预售订单 | PUT | `/api/presale-orders/{id}/status` | 预售订单状态流转 | 销售岗 / 主管级及以上 | `id` + `PresaleOrderStatusRequest` | — |
 | PRS-08 | 预售订单 | DELETE | `/api/presale-orders/{id}` | 删除预售订单 | 销售岗 / 主管级及以上 | `id` | — |
+| CPN-01 | 优惠券 | GET | `/api/promo/customer-groups` | 预设客群列表 | 登录用户 | — | `List<CustomerGroupVO>` |
+| CPN-02 | 优惠券 | GET | `/api/promo/coupons/dicts` | 优惠券字典 | 登录用户 | — | `Map` |
+| CPN-03 | 优惠券 | POST | `/api/promo/coupons` | 创建优惠券并发放 | 主管级及以上 | `CouponCreateRequest` | `CouponCreateResultVO` |
+| CPN-04 | 优惠券 | GET | `/api/promo/coupons/page` | 分页查询优惠券 | 登录用户 | `CouponIssueQuery` | `PageResult<CouponIssueVO>` |
+| CPN-05 | 优惠券 | GET | `/api/promo/coupons/summary` | 优惠券统计 | 登录用户 | — | `CouponIssueSummaryVO` |
+| CPN-06 | 优惠券 | GET | `/api/promo/coupons/{id}` | 优惠券详情 | 登录用户 | `id` | `CouponIssueVO` |
+| CPN-07 | 优惠券 | PUT | `/api/promo/coupons/{id}/redeem` | 核销优惠券 | 销售岗 / 主管级及以上 | `id` + `CouponRedeemRequest` | `CouponRedeemResultVO` |
+| CPN-08 | 优惠券 | PUT | `/api/promo/coupons/{id}/void` | 作废优惠券 | 主管级及以上 | `id` + `CouponVoidRequest`（可选） | — |
 
 ---
 
@@ -579,6 +600,7 @@
 | specLabel | String | 规格展示文案，如「28.5×18.0×30.0 cm / 带盒 1200 g」；缺字段则省略对应段 |
 | remark | String | 备注 |
 | status | Integer | 1 启用 / 0 停用 |
+| retailPrice | BigDecimal | 建议零售价（元，2 位小数）；未设置时为空（不出现在 JSON 中） |
 | createTime | LocalDateTime | 创建时间 |
 | updateTime | LocalDateTime | 更新时间 |
 
@@ -592,6 +614,9 @@
 > 与品牌不同，作品名**不落快照列** —— 详情/列表都按 `work_id` 回查 `acg_work` 取当前名称，
 > 所以作品改名后商品上的 `workName` 自动跟着变；作品被逻辑删除时 `workName` 为空，`workId` 仍保留原值。
 > 该字段可空：老商品没有关联作品，强制必填会让这些商品无法编辑。
+>
+> **建议零售价（retailPrice）**：商品的参考零售价（元，2 位小数），可空。录入订单选择该商品时，前端把 `retailPrice` 带出作为成交单价，销售可在单价栏直接改价；成交单价低于它时订单进入「待审批」。
+> 未设置（`null`）表示不设参考价：录单不带价、也不参与低价判定。编辑商品时传 `null` 可清空。
 
 ### 3.7 `AcgWorkVO`（ACG 作品）
 
@@ -2104,14 +2129,21 @@ P 待审批 ──审批通过──> A 已通过（终态）
 
 ### 7.2 物流单（发货运输单）
 
-菜单：**物流管理 → 物流单列表**。一张单 = 一次发货，记录「包裹在路上」的事实，**不动库存** ——
+菜单：**物流管理 → 物流单列表**。一张物流单 = 一次发货，记录「包裹在路上」的事实，**不动库存** ——
 库存增减仍由出入库单（§9）负责。一张出库单可能拆成多个包裹，一个包裹也可能合并多张出库单的货，
 两者是多对多关系，所以单独立表而不是塞进 `inbound_order`（否则「库存」和「运输」两种事实会互相打架）。
 
+> **v2.39 起「物流单列表」改为混合任务列表**：页面不再只列已生成的物流单，而是把上游两块业务的「待物流处理」单据与物流单合并展示 ——
+> **① 销售订单待发货**（虚拟行，操作「发货物流」）、**② 回收单（退货）待收货 / 待验货**（虚拟行，操作「确认接收」）、
+> **③ 已生成的物流单**（详情 / 确认到达 / 取消 / 仅历史已创建单可编辑删除）。
+> 列表走 `LOD-09`、统计卡走 `LOD-10`、发货物流走 `LOD-11`、确认接收走 `LOD-12`；页面不再暴露独立「新增物流单」入口
+> （`LOD-05` 仅保留接口兼容历史脚本，`LOD-06` 编辑只对历史「已创建」物流单可见）。
+> 转储（`source_type = T`）**预留不实现**：当前单仓，库内转储不产生物流单；将来跨仓转储接入时按同一套来源字段落单即可。
+
 落库两张表：
 
-- `logistics_order`：主表（单号 / 供应商 / 运单号 / 状态 / 收发地址 / 件数重量 / 发货到达时间 / 经办人）
-- `logistics_order_item`：明细（手办 + 件数），`product_name` / `product_code` / `unit_weight` 为下单时快照
+- `logistics_order`：主表（单号 / 供应商 / 运单号 / 状态 / 收发地址 / 件数重量 / 发货到达时间 / 经办人；v2.39 新增 `source_type / source_id / source_no` 记录来源单据：`source_type` 为 `S` 销售订单 / `T` 转储（预留）/ 空或 `M` 手工单（含历史单），索引 `idx_source(source_type, source_id)`）
+- `logistics_order_item`：明细（手办 + 件数），`product_name` / `product_code` / `unit_weight` 为下单时快照；v2.39 起 `product_id` 允许为空（销售单快照明细可能来自未建档散货，重量按 0）
 
 **状态机（单向，不可回退）**
 
@@ -2133,7 +2165,10 @@ P 待审批 ──审批通过──> A 已通过（终态）
 - **收货省必填**；发货地留空按「上海市 / 上海市」兜底。
 - **单号**：`LO + yyyyMMdd + 4 位序号`，同一天从 `0001` 起、撞号往后找；手填则校验未删除记录内唯一，重复返回 `1002`。
 - **编辑 / 删除只对「已创建」开放**；运输中要止损请用「取消」，已到达是终态。
-- **权限**：查询（`LOD-01`~`LOD-04`）对所有登录用户开放（客服、销售都要查包裹到哪了）；新增 / 编辑 / 状态流转 / 删除只给 **`LOGISTICS_STAFF` / `LOGISTICS_MANAGER` / `ADMIN` / `GM`** 四个角色编码 —— 按角色不按层级，因为物流专员是执行级，但录单发货正是他的日常操作。
+- **权限**：查询（`LOD-01`~`LOD-04`、`LOD-09`、`LOD-10`）对所有登录用户开放（客服、销售都要查包裹到哪了）；新增 / 编辑 / 状态流转 / 删除 / 发货物流（`LOD-05`~`LOD-08`、`LOD-11`）只给 **`LOGISTICS_STAFF` / `LOGISTICS_MANAGER` / `ADMIN` / `GM`** 四个角色编码 —— 按角色不按层级，因为物流专员是执行级，但录单发货正是他的日常操作；**确认接收**（`LOD-12`）放行物流岗、销售岗（`SALES_STAFF` / `SALES_MANAGER`）与主管级及以上（与回收单写权限同口径）。
+- **来源字段**：`source_type` 目前只会是 `S`（销售发货 `LOD-11` 生成）或空（历史手工单，列表口径按 `M` 展示为「手工单」）；`T` 转储为预留值，当前没有接口写入。
+- **发货物流**（`LOD-11`）：一步完成「生成物流单（直接 `T` 运输中）+ 销售单 `P→S` 已发货」，两件事同一事务；物流单明细按销售单明细快照生成（前端不传明细）；同一个销售单存在未取消（`C/T/A`）物流单时禁止重复发货，取消后可重发。
+- **确认接收**（`LOD-12`）：物流列表只做入口，实际落库委托回收单模块（`RecycleOrderService#confirmReceipt`）：回收单 `P 待收货 → R 待验货` + 写 `received_time`，可顺带补录 / 覆盖客户寄回的快递公司与单号。
 - **状态流转备注**以 `[yyyy-MM-dd HH:mm 操作人] 动作：备注` 追加到单据 `remark`，取消原因有地方留痕。
 - **演示数据**：首次启动时 `LogisticsOrderDataInitializer` 在表为空时写入 4 条演示单（已创建 / 运输中 / 已到达 / 已取消各一条），开关 `app.init-logistics-order.enabled`。
 
@@ -2169,6 +2204,10 @@ P 待审批 ──审批通过──> A 已通过（终态）
 | supplierCode | String | 物流供应商编码，可空 |
 | supplierName | String | 供应商名称，未指定时为「未指定」 |
 | waybillNo | String | 快递运单号，可空 |
+| sourceType | String | 来源类型：`S` 销售订单 / `T` 转储（预留）/ 空为手工或历史单（v2.39） |
+| sourceTypeText | String | 来源文案：销售订单 / 转储单 / 回收单 / 手工单（空值按手工单） |
+| sourceId | Long | 来源单据 id（销售订单 id），手工单为空 |
+| sourceNo | String | 来源单号（销售单号），手工单为空 |
 | status | String | `C`/`T`/`A`/`X`，见 §13.27 |
 | statusText | String | 状态文案 |
 | originProvince / originCity / originDistrict | String | 发货地省 / 市 / 区 |
@@ -2214,7 +2253,7 @@ P 待审批 ──审批通过──> A 已通过（终态）
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | id | Long | 主键 |
-| productId | Long | 手办商品 ID |
+| productId | Long | 手办商品 ID；销售单快照生成的明细可能为空（散货未建档） |
 | productName | String | 手办名称（快照） |
 | productCode | String | 货号（快照） |
 | quantity | Integer | 件数 |
@@ -2390,6 +2429,211 @@ P 待审批 ──审批通过──> A 已通过（终态）
 **错误码**：`1001`、`403`，以及
 `1000 只有「已创建」的物流单可以删除；已发货的请改为「取消」，保留运输痕迹`
 
+#### 7.2.1 混合任务列表口径（LOD-09 ~ LOD-12）
+
+物流单列表 = 上游两块业务「待物流处理」的单据 + 已生成的物流单，**一个列表统一展示与操作**：
+
+| 行类型 `kind` | 数据来源 | key | 行状态 `status` | 状态文案 | 可做的操作 |
+|---|---|---|---|---|---|
+| `SALE` | `sales_order.status = 'P'`（未删除） | `SALE-{salesId}` | `PENDING_SHIP` | 待发货 | 发货物流（`LOD-11`）、详情 |
+| `RETURN` | `recycle_order.status IN ('P','R')`（未删除） | `RETURN-{recycleId}` | `PENDING_RECEIVE` / `RECEIVED` | 待接收 / 已接收 | 确认接收（`LOD-12`，仅 `PENDING_RECEIVE`）、详情 |
+| `LOGISTICS` | `logistics_order`（未删除，`C/T/A/X`） | `LOGISTICS-{logisticsId}` | `C` / `T` / `A` / `X` | 已创建 / 运输中 / 已到达 / 已取消 | 详情、确认到达（`LOD-07`，仅 `T`）、取消（`C/T`）、编辑 / 删除（仅 `C`，历史手工单） |
+
+- 三类行在数据库侧 `UNION ALL` 后统一过滤（`status` / `sourceType`）并 `ORDER BY create_time DESC, order_no DESC LIMIT`，不拉全表到内存分页（`LogisticsTaskMapper.xml`）。
+- 来源筛选 `sourceType`：`S` = 销售来源（`SALE` 行 + 来源为 `S` 的物流单行）；`R` = 回收退货（`RETURN` 行）；`M` = 手工单（来源为空或 `M` 的物流单行）。
+- 统一状态筛选 `status` 取值 `PENDING_SHIP / PENDING_RECEIVE / RECEIVED / C / T / A / X`，与物流单自身状态（§13.27）共用一个入参，按 `kind` 语义各自解释。
+- 按钮开关由后端按当前登录用户算好：`canShip`（仅物流岗 / 管理级）、`canConfirmReceive`（物流岗 / 销售岗 / 主管级及以上）；`canEdit / canCancel / canDelete / nextStatus` 只按物流单状态算，前端再叠加 `canMaintainLogisticsOrder(role)` 判断显隐。
+
+#### LOD-09 混合任务列表（销售待发货 / 退货待接收 / 物流单）
+
+`GET /api/logistics/orders/tasks` · 登录用户 · `LogisticsOrderController#tasks`
+
+**入参（Query，`LogisticsTaskQuery`）**
+
+| 字段 | 类型 | 必填 | 默认 | 约束 | 说明 |
+|---|---|---|---|---|---|
+| page | long | 否 | 1 | ≥1 | 页码 |
+| size | long | 否 | 10 | 1~500 | 每页条数 |
+| keyword | String | 否 | — | — | 模糊匹配单号 / 来源单号 / 运单号 / 收件人 / 电话 / 商品名（三段各自匹配） |
+| status | String | 否 | — | `PENDING_SHIP` / `PENDING_RECEIVE` / `RECEIVED` / `C` / `T` / `A` / `X` | 统一状态精确匹配 |
+| sourceType | String | 否 | — | `S` / `R` / `M` | 来源精确匹配 |
+| startDate | LocalDate | 否 | — | `yyyy-MM-dd` | 创建日期起（含当天） |
+| endDate | LocalDate | 否 | — | `yyyy-MM-dd` | 创建日期止（含当天） |
+
+**出参 `Result<PageResult<LogisticsTaskVO>>`**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| key | String | 行唯一键 `SALE-{id}` / `RETURN-{id}` / `LOGISTICS-{id}` |
+| kind | String | `SALE` / `RETURN` / `LOGISTICS` |
+| sourceType / sourceTypeText | String | `S` 销售订单 / `R` 回收单 / `M` 手工单 |
+| sourceId / sourceNo | Long / String | 来源单据 id 与单号（销售行 = 销售单；退货行 = 回收单；物流单行 = 生成时的来源） |
+| logisticsId | Long | 物流单 id，仅 `LOGISTICS` 行有 |
+| orderNo | String | 展示单号：销售单号 / 回收单号 / 物流单号 |
+| status / statusText | String | 统一状态码与文案（见上表） |
+| supplierCode / supplierName / waybillNo | String | 仅 `LOGISTICS` 行：物流供应商与运单号 |
+| expressCompany / trackingNo | String | 仅 `RETURN` 行：客户寄回的快递公司 / 单号 |
+| originProvince / originCity / originDistrict | String | 出发地省市区（`SALE`/`RETURN` 行为空） |
+| originWarehouseName / originWarehouseAddress | String | 仅 `SALE` 行：发货仓名称与地址 |
+| originLabel | String | 出发地文案：`SALE` 取发货仓名称（空则「发货仓」）；`RETURN` 固定「客户寄回」；`LOGISTICS` 按物流单省市区拼（跳过「市辖区 / 县」等占位层） |
+| destProvince / destCity / destDistrict | String | 收货地省市区（`RETURN` 行为空） |
+| destAddress | String | 详细地址；`SALE` 行取销售单 `address_detail`，与 `destLabel` 完全相同时不下发（避免重复） |
+| destLabel | String | 目的地文案：`SALE` 按省市区拼（丢弃「市辖区 / 县 / 省直辖县级行政区划」占位层，缺结构化地址时退回 `receiverAddress`）；`RETURN` 固定「工作室」；`LOGISTICS` 按物流单省市区拼 |
+| receiverName | String | 收件人（退货行为客户名） |
+| receiverPhone / receiverPhoneMasked | String | 收件电话：`LOGISTICS` 行原样返回录入号码 + 掩码；`SALE` / `RETURN` 虚拟行**只返回掩码**（如 `139****1234`），`receiverPhone` 不下发 |
+| totalQuantity / totalWeight / weightLabel | Integer / Integer / String | 件数 / 重量（g）/ 文案；`SALE` 行重量按销售明细件数 × 商品档案带盒重量现算（未建档按 0） |
+| freightAmount | BigDecimal | 运费（元），可空 |
+| operator / remark | String | 经办人 / 备注 |
+| orderTime / shipTime / arriveTime / receivedTime | LocalDateTime | 销售下单（回收建单）时间 / 发货时间 / 到达时间 / 回收单确认收货时间 |
+| createTime | LocalDateTime | 行创建时间（排序字段） |
+| itemCount / productSummary | Integer / String | 手办款数 / 摘要（同名去重，最多前 2 款，超出加「等 N 款」，空明细「—」；退货行取回收商品名） |
+| canShip | Boolean | 仅 `SALE` 行且当前用户为物流岗 / 管理级时为 `true` |
+| canConfirmReceive | Boolean | 仅 `RETURN` 待接收行且当前用户为物流岗 / 销售岗 / 主管级及以上时为 `true` |
+| canEdit / canCancel / canDelete | Boolean | 仅 `LOGISTICS` 行：按物流单状态计算（`C` 可编辑删除、`C/T` 可取消），不按角色；前端叠加角色判断 |
+| nextStatus / nextStatusText | String | 仅 `LOGISTICS` 行：下一站 `C→T`（发货）、`T→A`（确认到达），终态不下发 |
+
+**关键字匹配口径**
+
+- 销售段：销售单号 / 客户名 / 客户电话 / `receiver_address` / 销售明细 `product_name`（`EXISTS` 子查询）；
+- 物流段：物流单号 / 运单号 / 来源单号 / 收件人 / 电话 / 物流明细 `product_name`（`EXISTS` 子查询）；
+- 回收段：回收单号 / 客户名 / 客户电话 / 回收商品名 / 快递单号 / 快递公司。
+
+**错误码**
+
+| code | message | 场景 |
+|---|---|---|
+| 401 | 请先登录 | 未登录 |
+| 1003 | 状态只能是 PENDING_SHIP、PENDING_RECEIVE、RECEIVED、C、T、A、X | status 不在枚举内 |
+| 1003 | 来源只能是 S、R、M | sourceType 不在枚举内 |
+| 1003 | 每页条数不能超过 500 / 页码不能小于 1 | 分页参数越界 |
+
+#### LOD-10 混合任务统计卡
+
+`GET /api/logistics/orders/tasks/summary` · 登录用户 · `LogisticsOrderController#taskSummary`
+
+**入参**：无
+
+**出参 `Result<LogisticsTaskSummaryVO>`**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| pendingShip | long | 销售订单待发货（`sales_order.status = 'P'`，未删除） |
+| pendingReceive | long | 回收单待收货（`recycle_order.status = 'P'`，未删除） |
+| receivedReturn | long | 回收单已接收待验货（`recycle_order.status = 'R'`，未删除） |
+| created / inTransit / arrived / cancelled | long | 物流单 `C` / `T` / `A` / `X` 数量（未删除，含各来源） |
+| total | long | `pendingShip + pendingReceive + receivedReturn + created + inTransit + arrived + cancelled`（与列表默认口径一致） |
+| monthCreated | long | 本月新增物流单（`create_time >= 本月 1 日 00:00`） |
+| monthArrived | long | 本月到达物流单（`status = 'A'` 且 `arrive_time >= 本月 1 日 00:00`） |
+
+**错误码**：`401`
+
+#### LOD-11 销售订单发货物流
+
+`POST /api/logistics/orders/ship` · 物流岗 + 管理级 · `LogisticsOrderController#ship`
+
+**入参（Body，`LogisticsShipRequest`）**
+
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+|---|---|---|---|---|
+| orderId | Long | **是** | 销售订单须存在且状态为 `P` | 待发货销售订单 id |
+| supplierCode | String | 否 | `^$` 或 `^[A-Z]{2,5}$`，供应商枚举 | 物流供应商，空表示暂未确定 |
+| waybillNo | String | 否 | ≤50 | 快递运单号，可后补 |
+| originProvince / originCity / originDistrict | String | 否 | ≤30 | 发货地，留空按「上海市 / 上海市」兜底 |
+| destProvince | String | **是** | ≤30 | 收货地-省（页面默认回填销售单省市区，缺失时手选） |
+| destCity / destDistrict | String | 否 | ≤30 | 收货地-市 / 区 |
+| destAddress | String | 否 | ≤255 | 详细收货地址 |
+| receiverName / receiverPhone | String | 否 | ≤50 / ≤30 | 收件人姓名 / 电话 |
+| freightAmount | BigDecimal | 否 | ≥0，最多 8 位整数 2 位小数 | 运费（元） |
+| remark | String | 否 | ≤500 | 备注 |
+
+> **不传手办明细**：明细由后端按销售订单明细快照生成（防前端漏传 / 改重量）。
+
+**请求示例**
+
+```json
+{
+  "orderId": 12,
+  "supplierCode": "ZTO",
+  "waybillNo": "ZTO789456123",
+  "originProvince": "上海市",
+  "originCity": "上海市",
+  "originDistrict": "浦东新区",
+  "destProvince": "浙江省",
+  "destCity": "杭州市",
+  "destDistrict": "西湖区",
+  "destAddress": "文三路 90 号 3 幢 501",
+  "receiverName": "小林",
+  "receiverPhone": "13900001234",
+  "freightAmount": 15.00,
+  "remark": "周六前送到"
+}
+```
+
+**行为（单事务）**
+
+1. 销售单存在且状态 `P`（否则 `1000`）；同一销售订单没有未取消（`C/T/A`）的物流单（否则 `1000` 重复发货，取消后可重发）；销售明细非空；
+2. 按 `sales_order_item` 生成物流明细快照：`productId / productName / productCode / quantity`，`unitWeight` 取商品档案 `weight_with_box`（未建档按 0），件数与重量后端重算；
+3. 生成物流单：`source_type = 'S'`、`source_id = 销售单 id`、`source_no = 销售单号`，状态直接置 `T 运输中`，写 `ship_time`；
+4. 销售订单条件更新 `WHERE id = ? AND status = 'P'`：置 `S 已发货`、写 `ship_time`，`remark` 追加 `[yyyy-MM-dd HH:mm 操作人] 已发货：物流单 LO…（供应商 运单号）`（最长 500 字，截头保尾）；
+5. 第 4 步影响 0 行（并发状态变化）→ 抛 `1000 销售订单状态已变化，请刷新后重试`，整单回滚（物流单与明细都不留下）。
+
+**出参 `Result<Long>`**：新生成的物流单 id
+
+**错误码**
+
+| code | message | 场景 |
+|---|---|---|
+| 401 | 请先登录 | 未登录 |
+| 403 | 只有物流岗与管理层可以维护物流单 | 角色不在放行名单 |
+| 1003 | 请选择要发货的销售订单 | orderId 为空 |
+| 1003 | 请选择收货省份 | destProvince 为空 |
+| 1003 | 物流供应商编码格式不正确 | supplierCode 非空时须为 2~5 位大写字母（供应商编码） |
+| 1003 | 运费不能为负数 / 运费最多 8 位整数、2 位小数 | freightAmount 越界 |
+| 1003 | 物流供应商不存在：XXX | supplierCode 不在供应商枚举 |
+| 1001 | 销售订单不存在或已被删除 | orderId 查不到 |
+| 1000 | 销售订单当前是「…」，只有「待发货」可以发货物流 | 销售单不是 `P` |
+| 1000 | 该销售订单已经生成过物流单，请勿重复发货 | 已存在 `C/T/A` 物流单 |
+| 1000 | 销售订单没有手办明细，无法发货 | 销售单无明细 |
+| 1000 | 销售订单状态已变化，请刷新后重试 | 并发条件更新影响 0 行 |
+
+#### LOD-12 退货（回收单）确认接收
+
+`POST /api/logistics/orders/returns/{id}/receive` · 物流岗 / 销售岗 / 主管级及以上 · `LogisticsOrderController#confirmReturn`
+
+**入参**：`id` 路径参数为回收单 id；Body `LogisticsReceiveRequest`（可省略）
+
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+|---|---|---|---|---|
+| expressCompany | String | 否 | ≤50 | 客户寄回快递公司；`null`（不传）保持原值，空串清空 |
+| trackingNo | String | 否 | ≤60 | 客户寄回快递单号；同上 |
+
+**请求示例**
+
+```json
+{ "expressCompany": "韵达快递", "trackingNo": "YD1234567890" }
+```
+
+**行为（单事务，委托 `RecycleOrderService#confirmReceipt`）**
+
+1. 权限：物流岗（`LOGISTICS_STAFF` / `LOGISTICS_MANAGER`）、销售岗（`SALES_STAFF` / `SALES_MANAGER`）或主管级及以上，否则 `403`；
+2. 回收单存在且状态为 `P 待收货`，否则 `1001` / `1000`；
+3. 条件更新 `WHERE id = ? AND status = 'P'`：置 `R 待验货`、写 `received_time`；`expressCompany` / `trackingNo` 仅在入参不为 `null` 时写入；影响 0 行 → `1000 回收单状态已变化，请刷新后重试`。
+
+**出参 `Result<Void>`**，`message = 已确认接收，退货单进入待验货`
+
+**错误码**
+
+| code | message | 场景 |
+|---|---|---|
+| 401 | 请先登录 | 未登录 |
+| 403 | 只有物流岗、销售岗或主管级及以上可以确认接收 | 角色不在放行名单 |
+| 1003 | 快递公司不能超过 50 个字符 / 快递单号不能超过 60 个字符 | 入参超长 |
+| 1001 | 回收单不存在或已被删除 | id 查不到 |
+| 1000 | 回收单当前是「…」，只有「待收货」可以确认接收 | 状态不是 `P`（重复确认等） |
+| 1000 | 回收单状态已变化，请刷新后重试 | 并发条件更新影响 0 行 |
+
+> 确认后到「二手商品回收列表」继续验货收购或退回；回收单自身状态机与写权限口径保持不变。
+
 ---
 
 ## 8. 商品（手办）管理接口
@@ -2399,6 +2643,7 @@ P 待审批 ──审批通过──> A 已通过（终态）
 **关键业务规则（后端强制）：**
 
 - **带盒重量**：`weightWithBox` 为正整数，单位 **克（g）**，指含外包装盒的总重量；必须 > 0。
+- **建议零售价**：`retailPrice` 可空，≥ 0（最多 8 位整数 + 2 位小数）；录单选择该商品时带出作为单价，成交价低于它需主管审批；为空表示不设参考价，不带价、不参与低价判定；编辑时传 `null` 可清空。
 - **图片容量**：商品图片必须 **3~4 张**（不足或多出均被拦截，`1003`）。
 - **货号唯一**：`code` 可空；一旦填写，不可与其他商品重复（`1002`）。
 - **权限**：查询 / 详情 / 上传图片——任意登录用户可用；新增 / 编辑 / 删除 / 启停——仅 ADMIN 或 MANAGER。
@@ -2450,6 +2695,7 @@ P 待审批 ──审批通过──> A 已通过（终态）
         "specLabel": "28.5×18.0×30.0 cm / 带盒 1200 g",
         "remark": "",
         "status": 1,
+        "retailPrice": 899.00,
         "createTime": "2026-11-01T13:09:39",
         "updateTime": "2026-11-01T13:09:39"
       }
@@ -2508,6 +2754,7 @@ P 待审批 ──审批通过──> A 已通过（终态）
 | weightWithBox | Integer | **是** | > 0 | **带盒重量（g，克）**，含包装盒 |
 | images | String[] | **是** | 3~4 张 | 图片 URL 列表，来自 `PRO-07` 上传返回 |
 | status | Integer | 否 | 0/1，默认 1 | 状态 |
+| retailPrice | BigDecimal | 否 | ≥ 0，最多 8 位整数 + 2 位小数 | **建议零售价（元）**；录单选择该商品时带出作为单价，成交价低于它需走低价审批；不填 / 传 `null` 表示未设参考价 |
 | remark | String | 否 | — | 备注 |
 
 > `images` 的元素必须是 `PRO-07` 返回的真实 URL（形如 `/uploads/products/...`）；前端务必使用自定义上传收集服务端返回的 URL，不要传 `blob:` 临时地址。
@@ -2538,6 +2785,7 @@ P 待审批 ──审批通过──> A 已通过（终态）
 
 - Path：`id`（Long，必填）
 - Body：同 `FigureProductSaveRequest`（§PRO-03），字段全量覆盖（含图片列表——传几张就存几张，仍需 3~4 张）
+- `retailPrice` 不传或传 `null` 会清空已设的建议零售价（实体字段 `FieldStrategy.ALWAYS`）；要保留请把原值一起回传
 
 **出参**：`code = 200`，`data` 省略
 
@@ -2641,19 +2889,19 @@ P 待审批 ──审批通过──> A 已通过（终态）
 
 ---
 
-## 9. 库存管理接口（仓库 / 货架 / 出入库记录 / 转储 / 手办列表）
+## 9. 库存管理接口（仓库 / 货架 / 出入库记录 / 转储 / 手办库存列表）
 
 本节的 WH-* 是「库存管理 → 仓库设置 → 库位管理」页面的仓库档案（`warehouse` 表），SHELF-* 是「货架管理」页面的货架档案（`shelf` 表）。两者构成 `仓库 → 货架 → 库位` 的层级，是后续入库、库位、库存业务的底座主数据，所以放在同一章节。
 
 > 原「区域配置」页面（`area` 表 / AREA-* 接口）已下线：区域这一层不参与业务，货架直接挂在仓库下。老库中的 `area` 表与各表的 `area_id` 列已不再被代码读写，可按需再清理。
 
-INB-* 是「出入库记录」页面的出入库单（`inbound_order` + `inbound_item`），STK-* 是「手办列表」页面的库存（`stock` 表），TR-* 是「转储」页面的库位间转移单（`transfer_order` + `transfer_item`）。
+INB-* 是「出入库记录」页面的出入库单（`inbound_order` + `inbound_item`），STK-* 是「手办库存列表」页面的库存（`stock` 表），TR-* 是「转储」页面的库位间转移单（`transfer_order` + `transfer_item`）。
 
 **一张单表两个方向**：`inbound_order.direction` 区分 `IN` 入库 / `OUT` 出库，因此 INB-* 的路径仍叫 `/api/inbound`（表名与历史调用方都在用这个名字），语义则统一为「出入库」。入库沿用两步（`D` 待入库 → 确认 → `C`），出库**一步生效**（保存即 `C` 并扣库存，只有作废）。
 
 **货架在明细行上，一张单可以跨多个货架**：库存唯一键是 `(product_id, warehouse_id, shelf_id)`，同一款手办散落在多层货架上很常见，所以 `shelf_id` 落在 `inbound_item` 上（每行一个落点），`inbound_order.shelf_id` 退化为「整单同货架」的快照。这一点决定了：出库表单的顺序必须是「选仓库 → 选手办（按仓库聚合）→ 选这款手办所在的货架」，而不是先选一个库位再挑货。
 
-**库存不是手工维护的数据**：入库单确认时按明细累加，已入库单作废时按明细回退；出库单保存时按库位均价结转成本并扣减，作废时按单据金额加回；转储在两端库位同时增减。因此 STK-* 只有查询接口。
+**库存不是手工维护的数据**：入库单确认时按明细累加，已入库单作废时按明细回退；出库单保存时按库位均价结转成本并扣减，作废时按单据金额加回；转储走审批流（待审核 → 转储中 → 已转储），新建 / 审核阶段不动库存，**完成转储时**才在两端库位同时增减并生成两条台账；已转储作废时两端库位反向回滚。因此 STK-* 只有查询接口。
 
 **仓库（`warehouse`）**：原先 12 条仓库写死在前端，现已落库；页面的查询 / 新增 / 编辑 / 删除全部走接口，操作后列表会立即重新拉取，反映库中最新数据。
 
@@ -3044,7 +3292,7 @@ GET /api/shelf/page?page=1&size=10&keyword=01区&warehouseId=1
 - **成本结转不留下零头**：整行出完直接带走该行全部成本，出部分时按 `成本 × 出库数 / 在库数` 保留 2 位；作废时按单据上记的金额原样加回（不是按当时均价重算）。
 - **部分更新保护**：确认 / 作废只更新 `status`（必要时补 `inboundTime`），不会改动供应商、货架、备注等其他字段。
 - **库存联动**：库存增减**逐行定位**（`productId + warehouseId + 该行 shelfId`）。确认入库按明细累加 `stock`；已入库单作废按明细回退；出库保存按行内库位均价扣减、作废按单据金额加回。库存写失败则单据一并回滚。
-- **转储台账只读**：`transferId` 不为空的记录由 TR-05 自动生成（`ZZ…-OUT` / `ZZ…-IN` 两条），不能单独编辑 / 删除 / 作废，调用返回 `1000` 并提示到转储页处理。
+- **转储台账只读**：`transferId` 不为空的记录由 TR-08「完成转储」自动生成（`ZZ…-OUT` / `ZZ…-IN` 两条），不能单独编辑 / 删除 / 作废，调用返回 `1000` 并提示到转储页处理。
 - **权限**：查询 / 详情 / 统计 / 字典——任意登录用户；新增 / 编辑 / 删除 / 确认 / 作废——主管级及以上（ADMIN / GM / 各部门主管）。
 - **初始数据**：`InboundDataInitializer` 在出入库单表为空时写入 6 条演示单（4 条入库 + 2 条出库，含货架关联），依赖仓库(5)→货架(20)→手办(30) 的初始化顺序；出库种子必须晚于入库，否则库里没货可出。
 
@@ -3505,15 +3753,22 @@ GET /api/shelf/page?page=1&size=10&keyword=01区&warehouseId=1
 | fromShelfId / fromShelfCode | Long / String | 源货架，可空 |
 | toWarehouseId / toWarehouseName / toWarehouseCode | Long / String / String | 目标仓库 |
 | toShelfId / toShelfCode | Long / String | 目标货架，可空 |
-| status | String | `C` 已转储 / `X` 已作废（见 §13.22） |
+| status | String | `W` 待审核 / `A` 转储中 / `C` 已转储 / `R` 已驳回 / `X` 已作废（见 §13.22） |
 | statusText | String | 后端翻译好的状态文案 |
 | totalQuantity | Integer | 明细件数合计，**后端按明细重算** |
-| totalCost | BigDecimal | 明细成本合计（按源库位加权均价结转） |
+| totalCost | BigDecimal | 明细成本合计：待审核 / 转储中为按源库位当前加权均价的**预估**，完成转储时按实际均价重算落库 |
 | itemCount | Integer | 明细行数（几款手办） |
 | productSummary | String | 手办摘要，如「初音未来 雪未来 1/7 手办 等 2 款」 |
-| transferTime | String | 转储时间（ISO-8601） |
-| operator | String | 经办人，新建时默认当前登录用户姓名 |
+| transferTime | String | 转储（申请）时间（ISO-8601） |
+| operator | String | 经办人 / 申请人，新建时默认当前登录用户姓名 |
 | remark | String | 转储原因，可空 |
+| approveUserId | Long | 审核人 ID；审核后才有值（通过或驳回），待审核为 `null` |
+| approveUserName | String | 审核人姓名快照 |
+| approveTime | String | 审核时间（ISO-8601） |
+| approveRemark | String | 审核意见 / 驳回原因（驳回必填） |
+| completeUserId | Long | 完成转储操作人 ID；仅完成转储后有值 |
+| completeUserName | String | 完成转储操作人姓名快照 |
+| completeTime | String | 完成转储时间（ISO-8601），即真正搬库存并生成台账的时间 |
 | createTime / updateTime | String | 审计时间（ISO-8601） |
 | items | `TransferItemVO[]` | **仅详情接口返回**，列表不返回 |
 
@@ -3526,26 +3781,28 @@ GET /api/shelf/page?page=1&size=10&keyword=01区&warehouseId=1
 | productName | String | 手办名称**快照** |
 | productCode | String | 货号快照，可空 |
 | quantity | Integer | 转储数量 |
-| unitCost | BigDecimal | 结转单位成本（源库位加权均价），后端计算 |
-| amount | BigDecimal | 小计成本 = 数量 × 单位成本，后端计算 |
+| unitCost | BigDecimal | 成本单价：待审核 / 转储中为**预估**（源库位当前加权均价），完成转储时按实际均价回填 |
+| amount | BigDecimal | 小计成本 = 数量 × 单位成本；同样在完成时按实际均价重算 |
 | remark | String | 明细备注，可空 |
 | sortNo | Integer | 排序号 |
 
-**`TransferSummaryVO`（统计卡）**：`totalCount`（转储单总数，全量含已作废）/ `monthCount`（本月已转储单数）/ `monthQuantity`（本月已转储件数）/ `monthCost`（本月已转储成本）。
+**`TransferSummaryVO`（统计卡）**：`totalCount`（转储单总数，全量含已作废）/ `pendingCount`（待审核单数）/ `inTransitCount`（转储中单数）/ `monthCount`（本月已完成转储单数）/ `monthQuantity`（本月已完成转储件数）/ `monthCost`（本月已完成转储成本）。
 
-> `month*` 只算 `status = C` 且 `transferTime` 落在当前自然月的单据，作废单不计入 —— 否则「转错了再作废」会把统计冲高。
+> `month*` 只算 `status = C` 且 `completeTime` 落在当前自然月的单据（旧数据 `completeTime` 为空时回退看 `transferTime`），待审核 / 转储中 / 已驳回 / 已作废均不计入 —— 否则「还在审批」「转错了再作废」会把本月统计冲高。
 
 **关键业务规则（后端强制）：**
 
+- **审批流状态机**：`W 待审核 → A 转储中 → C 已转储`；`W → R 已驳回`（终态，驳回必须填原因）；`W` 不能直接完成（`1000`）也不能直接作废（先审核）；`A` 可直接作废 `X`（不动库存、不写台账）；`C` 可作废 `X`（双向回滚 + 台账置 X）；`R` / `X` 为终态，再操作返回 `1000`。状态流转都用「带原状态条件的更新」防并发，撞车返回 `1000`「转储单状态已变化，请刷新后重试」。
+- **新建只落申请**：新建（TR-05）状态固定 `W`，只做只读库存校验与成本预估，**不动库存、不生成台账**；主管级及以上审核（TR-07）时再次只读校验源库位库存，通过 / 驳回都**不动库存、不生成台账**；只有「转储完成」（TR-08）才真正扣减源库位、增加目标库位并写两条台账。
+- **成本预估 → 实际结转**：新建 / 审核通过时按源库位当前加权均价预估 `unitCost / amount / totalCost`；完成转储时按实际均价重算并落库明细与整单合计；整行转完直接带走该行全部成本，转部分时按比例保留 2 位，避免除不尽挂几分钱在空行上。
 - **单号**：`transferNo` 留空时后端按 `ZZ + yyyyMMdd + 4 位序号` 自动生成（如 `ZZ202611100001`），当天从 `0001` 递增、撞号自动往后找；手填则在未删除记录内唯一，重复返回 `1002`。
-- **一步生效，没有草稿**：新建时立刻校验源库位库存、改掉两端库存，状态直接落 `C`。填错了只能作废（作废会把两端反向回滚），**不提供编辑 / 删除接口**。
-- **源与目标必须不同**：同仓库 + 同货架（含都为空的「未指定货架」）会被挡下，返回 `1003`。
+- **源与目标必须不同**：同一仓库 + 同一货架（含都为空的「未指定货架」）会被挡下，返回 `1003`。
 - **仓库 / 货架校验**：源与目标仓库都必须存在（`1001`）；货架可空，填了就必须属于对应仓库（`1001` / `1003`）。
-- **明细**：至少一条（`1003`）；同一张单里同一款手办只能出现一次（`1003`）；`quantity` ≥ 1（`1003`）；每款手办在源库位必须有足够库存，否则 `1000`「源库位只有 N 件，不够转储 M 件」并整单回滚。
-- **成本结转**：按源库位当前加权均价结转；整行转完直接带走该行全部成本，转部分时按比例保留 2 位，避免除不尽挂几分钱在空行上。
-- **自动写两条台账**：成功后往 `inbound_order` 写 `ZZ…-OUT` / `ZZ…-IN` 两条只读记录（`direction=OUT` / `IN`，`inboundType=T`，`transferId` 指向本单），让「出入库记录」页一屏看到全部库存变动。这两条不能单独改 / 删 / 作废，作废要走 TR-06。
-- **作废双向回滚**：目标库位先减（不够减则整单拦下）、源库位再加，同时把台账两条置为 `X`；重复作废返回 `1000`。
-- **权限**：查询 / 详情 / 统计 / 字典——任意登录用户；新建 / 作废——主管级及以上。
+- **明细**：至少一条（`1003`）；同一张单里同一款手办只能出现一次（`1003`）；`quantity` ≥ 1（`1003`）；每款手办在源库位必须有足够库存，否则返回 `1000`「「xxx」在源库位只有 N 件，不够转储 M 件」（新建 / 审核阶段拦下不落库，完成阶段整单回滚、状态退回 A）。
+- **库存与台账只在完成时变动**：TR-08 完成后按实际均价扣减源库位、增加目标库位，并往 `inbound_order` 写 `ZZ…-OUT` / `ZZ…-IN` 两条只读记录（`direction=OUT` / `IN`，`inboundType=T`，`transferId` 指向本单，`inboundTime` = 完成时间），让「出入库记录」页一屏看到全部库存变动。这两条不能单独改 / 删 / 作废，作废要走 TR-06 整单作废。
+- **转储保留「最近入库时间」**：转储只是库内移库，不算新的入库，库位明细的「最近入库 / 在库时间」不因转储消失。完成时目标库位若新建库存行，沿用源库位库存行的 `stock.last_inbound_time`；目标行已存在且有值则保持原值（历史空值才补源库位的）。源库位的最近入库时间同时快照到 `transfer_item.last_inbound_time`（内部字段，不下发接口），已转储单作废回滚、源行曾被整行转空删掉后重建时据此还原。
+- **作废按阶段区分**：`A` 作废直接置 `X`（库存未动，无需回滚）；`C` 作废先校验目标库位仍有足够货（不够返回 `1000`），目标库位按明细扣回、源库位按原金额加回，台账两条置 `X`；`W` 须先审核、`R` 无需作废、`X` 重复作废，均返回 `1000`。
+- **权限**：查询 / 详情 / 统计 / 字典——任意登录用户；新建申请 / 审核 / 作废——主管级及以上（`UserRole.canManage`）；完成转储——物流岗（`LOGISTICS_STAFF` / `LOGISTICS_MANAGER`）或管理级（`ADMIN` / `GM`），其余账号返回 `403`「只有物流人员或管理员可以完成转储」。
 
 ### TR-01 分页查询转储单
 
@@ -3560,7 +3817,7 @@ GET /api/shelf/page?page=1&size=10&keyword=01区&warehouseId=1
 | keyword | String | 否 | — | 模糊 | 同时匹配转储单号 / 经办人 / 备注 / **明细里的手办名称** |
 | fromWarehouseId | Long | 否 | — | 精确 | 源仓库 |
 | toWarehouseId | Long | 否 | — | 精确 | 目标仓库 |
-| status | String | 否 | — | `C` / `X` | 状态 |
+| status | String | 否 | — | `W` / `A` / `C` / `R` / `X` | 状态 |
 | startDate | String | 否 | — | `yyyy-MM-dd` | 转储时间起，**含当天** |
 | endDate | String | 否 | — | `yyyy-MM-dd` | 转储时间止，**含当天** |
 
@@ -3590,12 +3847,16 @@ GET /api/shelf/page?page=1&size=10&keyword=01区&warehouseId=1
   "message": "操作成功",
   "data": {
     "totalCount": 12,
+    "pendingCount": 1,
+    "inTransitCount": 2,
     "monthCount": 3,
     "monthQuantity": 45,
     "monthCost": 21600.00
   }
 }
 ```
+
+> `totalCount` 为全量单数（含已作废）；`pendingCount` / `inTransitCount` 分别统计 `W` 待审核 / `A` 转储中；`month*` 只算 `status = C` 且 `completeTime` 在本月（旧数据回退 `transferTime`）。
 
 **错误码**：`401`。
 
@@ -3611,7 +3872,10 @@ GET /api/shelf/page?page=1&size=10&keyword=01区&warehouseId=1
   "message": "操作成功",
   "data": {
     "statuses": [
+      { "code": "W", "label": "待审核" },
+      { "code": "A", "label": "转储中" },
       { "code": "C", "label": "已转储" },
+      { "code": "R", "label": "已驳回" },
       { "code": "X", "label": "已作废" }
     ]
   }
@@ -3620,7 +3884,7 @@ GET /api/shelf/page?page=1&size=10&keyword=01区&warehouseId=1
 
 **错误码**：`401`。
 
-### TR-05 新建转储
+### TR-05 新建转储申请
 
 `POST /api/transfer` · 主管级及以上 · `TransferController#create`
 
@@ -3633,8 +3897,8 @@ GET /api/shelf/page?page=1&size=10&keyword=01区&warehouseId=1
 | fromShelfId | Long | 否 | — | 须与源仓库一致 | 源货架；空 = 未指定货架那一层 |
 | toWarehouseId | Long | **是** | — | 必须存在，且不能与源完全相同 | 目标仓库 |
 | toShelfId | Long | 否 | — | 须与目标仓库一致 | 目标货架 |
-| transferTime | String | 否 | 当前时间 | ISO-8601 | 转储时间 |
-| operator | String | 否 | 当前登录用户姓名 | ≤50 | 经办人 |
+| transferTime | String | 否 | 当前时间 | ISO-8601 | 转储（申请）时间 |
+| operator | String | 否 | 当前登录用户姓名 | ≤50 | 经办人 / 申请人 |
 | remark | String | 否 | — | ≤500 | 转储原因，建议写清，如「外箱破损转退货库」 |
 | items | `TransferItemRequest[]` | **是** | — | 至少 1 条 | 手办明细 |
 
@@ -3654,7 +3918,7 @@ GET /api/shelf/page?page=1&size=10&keyword=01区&warehouseId=1
 }
 ```
 
-**出参**：`Result<Long>`，`data` 为新建的转储单 id；状态固定为 `C` 已转储。
+**出参**：`Result<Long>`，`data` 为新建的转储单 id；`message` 为「已提交转储申请，等待审核」；状态固定为 `W` 待审核。**提交后库存不变、不生成台账**；申请阶段只读校验源库位库存并按当前均价预估 `unitCost / amount / totalCost`（预估不等于最终成本，完成时按实际均价重算）。
 
 **错误码**
 
@@ -3669,21 +3933,24 @@ GET /api/shelf/page?page=1&size=10&keyword=01区&warehouseId=1
 | 1003 | 源货架不属于所选仓库，请重新选择 | 货架与仓库不一致 |
 | 1001 | 源仓库不存在或已被删除 | `fromWarehouseId` 无效 |
 | 1001 | 源库位没有这款手办的库存，请重新选择（productId=…） | 该库位无此货 |
-| 1000 | 「xxx」在源库位只有 N 件，不够转储 M 件 | 超量（整单回滚） |
+| 1000 | 「xxx」在源库位只有 N 件，不够转储 M 件 | 超量（仅只读校验，不落库存） |
 | 1002 | 转储单号已存在：ZZ2026… | 手填单号重复 |
 
 ### TR-06 作废转储
 
 `PUT /api/transfer/{id}/cancel` · 主管级及以上 · `TransferController#cancel`
 
-**规则**：`C` → `X`，同时回滚两端库存并作废台账：
+**规则**：按当前状态分阶段处理：
 
-1. 校验目标库位仍有足够的货（被别人出库了就先拦下，返回 `1000`）；
-2. 目标库位按明细数量与成本扣回；
-3. 源库位按原金额加回（没有该行就新建）；
-4. 把 `ZZ…-OUT` / `ZZ…-IN` 两条台账批量置为 `X`。
-
-重复作废返回 `1000`「该转储单已经作废，无需重复操作」。
+- `A` 转储中 → `X`：尚未搬动库存，直接置 `X`，**不动库存、不写台账**；
+- `C` 已转储 → `X`：回滚两端库存并作废台账：
+  1. 校验目标库位仍有足够的货（被别人出库了就先拦下，返回 `1000`）；
+  2. 目标库位按明细数量与成本扣回；
+  3. 源库位按原金额加回（没有该行就新建）；
+  4. 把 `ZZ…-OUT` / `ZZ…-IN` 两条台账批量置为 `X`；
+- `W` 待审核 → `1000`「待审核的转储单请先审核（通过或驳回），不能直接作废」；
+- `R` 已驳回 → `1000`「该转储单已驳回，无需作废」；
+- `X` 已作废 → `1000`「该转储单已经作废，无需重复操作」。
 
 **出参**：`Result<Void>`，`message` 为「已作废」。
 
@@ -3694,7 +3961,72 @@ GET /api/shelf/page?page=1&size=10&keyword=01区&warehouseId=1
 | 401 | 见 §1.1 | 未登录 |
 | 403 | 没有权限作废转储单，请联系管理员或主管 | 执行级账号 |
 | 1000 | 该转储单已经作废，无需重复操作 | 状态已是 `X` |
-| 1000 | 「xxx」在目标库位只剩 N 件，不够退回 M 件 | 目标货已被出库 |
+| 1000 | 该转储单已驳回，无需作废 | 状态是 `R`（终态） |
+| 1000 | 待审核的转储单请先审核（通过或驳回），不能直接作废 | 状态是 `W` |
+| 1000 | 转储单状态已变化，请刷新后重试 | 并发 / 状态已变 |
+| 1000 | 「xxx」在目标库位只剩 N 件，不够退回 M 件 | 已转储单目标货已被出库 |
+| 1001 | 转储单不存在或已被删除 | id 无效 |
+
+### TR-07 审核转储
+
+`PUT /api/transfer/{id}/approve` · 主管级及以上 · `TransferController#approve`
+
+**入参（Body，`TransferApproveRequest`）**
+
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+|---|---|---|---|---|
+| approved | Boolean | **是** | — | `true` 通过 → `A` 转储中；`false` 驳回 → `R` 已驳回（终态） |
+| remark | String | 否 | ≤255 | 审核意见（通过选填）/ 驳回原因（**驳回必填**） |
+
+**示例请求**
+
+```json
+{ "approved": true, "remark": "同意" }
+```
+
+**规则**：仅 `W` 待审核可审核（其它状态 `1000`「转储单当前是「…」，不需要审核」）；通过前再次只读校验源库位库存是否仍然足够（不足 `1000`）；无论通过 / 驳回都**不动库存、不生成台账**，只记录 `approveUserId / approveUserName / approveTime / approveRemark` 并用「带原状态条件的更新」防并发重复审核。
+
+**出参**：`Result<Void>`，`message`：通过 →「审核通过，转储单进入「转储中」」；驳回 →「已驳回该转储单」。
+
+**错误码**
+
+| code | message | 场景 |
+|---|---|---|
+| 401 | 见 §1.1 | 未登录 |
+| 403 | 没有权限审核转储单，请联系管理员或主管 | 执行级账号 |
+| 400 | 请求体格式不正确 | `approved` 缺失或类型错误 |
+| 1003 | 驳回请填写原因 | `approved=false` 且 `remark` 为空 |
+| 1000 | 转储单当前是「…」，不需要审核 | 状态不是 `W` |
+| 1000 | 转储单状态已变化，请刷新后重试 | 并发重复审核 |
+| 1000 | 「xxx」在源库位只有 N 件，不够转储 M 件 | 审核通过时源库位库存不足 |
+| 1001 | 转储单不存在或已被删除 | id 无效 |
+
+### TR-08 转储完成
+
+`PUT /api/transfer/{id}/complete` · 物流岗（物流专员 / 物流主管）或管理级（管理员 / 总经理） · `TransferController#complete`
+
+**入参**：无 Body，仅路径 `id`。
+
+**规则**：仅 `A` 转储中可完成（否则 `1000`「只有「转储中」的转储单可以完成转储，当前是「…」」）。同一事务内依次完成：
+
+1. 状态条件更新 `A → C`，写入 `completeUserId / completeUserName / completeTime`（当前时间）；
+2. 按源库位实际加权均价重算明细 `unitCost / amount` 与整单 `totalQuantity / totalCost`；
+3. 扣减源库位库存、增加目标库位库存；
+4. 往 `inbound_order` 生成 `ZZ…-OUT` / `ZZ…-IN` 两条只读台账（`direction=OUT / IN`，`inboundType=T`，`transferId` 指向本单，`inboundTime` = 完成时间）。
+
+源库位库存不足会整单回滚（状态退回 `A`）并返回 `1000`；条件更新 rows==0 返回 `1000`「转储单状态已变化，请刷新后重试」。
+
+**出参**：`Result<Void>`，`message` 为「转储完成，库存已更新」。
+
+**错误码**
+
+| code | message | 场景 |
+|---|---|---|
+| 401 | 见 §1.1 | 未登录 |
+| 403 | 只有物流人员或管理员可以完成转储 | 非物流岗且非管理级（如销售主管 / 销售专员 / 财务） |
+| 1000 | 只有「转储中」的转储单可以完成转储，当前是「…」 | 状态不是 `A`（待审核 / 已转储 / 已驳回 / 已作废） |
+| 1000 | 转储单状态已变化，请刷新后重试 | 并发重复完成 |
+| 1000 | 「xxx」在源库位只有 N 件，不够转储 M 件 | 完成时源库位库存不足 |
 | 1001 | 转储单不存在或已被删除 | id 无效 |
 
 ---
@@ -5167,10 +5499,13 @@ GET /api/todo/page?page=1&size=20&startDate=2026-11-01&endDate=2026-11-30&status
 
 | code | 文案 | 含义 | 可作废 |
 |---|---|---|:--:|
-| C | 已转储 | 两端库存已变动，计入本月转储统计 | ✅ |
-| X | 已作废 | 两端库存已回滚，台账两条一并作废 | ❌ |
+| W | 待审核 | 新建申请已提交，库存未变动，等待主管级及以上审核（可通过 / 驳回） | ❌（需先审核） |
+| A | 转储中 | 审核已通过，库存尚未变动，等待物流岗或管理员点击「完成转储」 | ✅（直接作废，不动库存） |
+| C | 已转储 | 库存已搬动、两条台账已生成，计入本月转储统计（按 `completeTime`） | ✅（回滚两端库存、台账置 X） |
+| R | 已驳回 | 审核未通过，库存未变动，终态 | ❌ |
+| X | 已作废 | 已作废，终态；`completeTime` 有值说明是已转储后作废（库存已回滚），为空说明完成前作废 | ❌ |
 
-> 转储一步生效，没有草稿态，所以只有「已转储 / 已作废」两个值。
+> 流程：`W 待审核 → A 转储中 → C 已转储`；`W → R 已驳回`；`A / C → X 已作废`。审核与查询的所有流转都会校验当前状态，非法流转返回 `1000`。
 
 ### 13.23 供应商渠道类型 `type`
 
@@ -5241,6 +5576,8 @@ GET /api/todo/page?page=1&size=20&startDate=2026-11-01&endDate=2026-11-30&status
 | X | 已取消 | 终态 | 只读 |
 
 流转：`C → T → A`、`C → X`、`T → X`，**单向不可回退**。
+
+> 物流单列表（`LOD-09`）的「统一状态」是列表口径，除本表的 `C/T/A/X` 外还有三个虚拟行状态：`PENDING_SHIP`（销售待发货）、`PENDING_RECEIVE`（回收待接收）、`RECEIVED`（回收已接收），仅用于 `LOD-09` / `LOD-10` 的 `status` 入参与返回，不落库。
 
 ### 13.28 员工信息变更单状态 `status`
 
@@ -5356,11 +5693,13 @@ GET /api/todo/page?page=1&size=20&startDate=2026-11-01&endDate=2026-11-30&status
 |---|---|
 | 金额口径 | `itemAmount = Σ(unitPrice × quantity)`；`payAmount = itemAmount + freightAmount − discountAmount`，结果小于 0 时收口为 `0`。**前端不参与计算**，避免两边差一分钱 |
 | 单号 `orderNo` | 留空时后端生成 `SO + yyyyMMdd + 4 位流水`；手填时要求**同一渠道内**不重复（不同渠道的原始单号允许撞车，不设数据库唯一索引），重复报 `1002` |
-| 状态流转 | `P 待发货 → S 已发货 → D 已完成`；`P / S` 可取消成 `X`。单向不可回退，原地不动也拒绝 |
-| 编辑 / 删除限制 | 仅「待发货」可改商品明细；**「待发货」「已取消」可删**，「已发货」「已完成」不可删（已产生真实履约，需保留对账） |
-| 商品明细 | `productId` 可空（渠道独有款未建档，只留名称快照）；`productName` / `productCode` / `unitPrice` 均为**下单时快照**，商品后来改名改价不影响历史单 |
+| 状态流转 | `W 待审批 ──审批通过──▶ P 待发货 → S 已发货 → D 已完成`；`W / P / S` 可取消成 `X`；`W ──审批驳回──▶ R 已驳回`（终态）。单向不可回退，原地不动也拒绝；**`W→P` / `W→R` 只能走审批接口 `ORD-10`**，`ORD-07` 传 `P` / `R` 会返回 `1000` |
+| 编辑 / 删除限制 | 仅「待发货 P」可改商品明细（待审批中禁止编辑改价，避免绕过审批）；**待审批 / 待发货 / 已驳回 / 已取消可删**，`S` / `D` 不可删（已产生真实履约，需保留对账） |
+| 商品明细 | `productId` 可空（渠道独有款未建档，只留名称快照）；`productName` / `productCode` / `unitPrice` / `retailPrice` 均为**下单时快照**，商品后来改名改价不影响历史单 |
+| 建议零售价与低价审批 | 保存明细时按 `productId` 回查 `figure_product.retail_price` 写入 `sales_order_item.retail_price`（不信任前端传的零售价）；任一行满足 `retailPrice > 0 && unitPrice < retailPrice` 即视为低价单：`ORD-05` 新增落 `W 待审批`（否则 `P`），`ORD-06` 编辑后出现低价行重新进入 `W` 并清空旧审批留痕。审批（`ORD-10`）仅**主管级及以上**（`UserRole.canManage`）可操作，销售专员可录低价单但不能自审；通过 → `P`，驳回 → `R`（驳回原因必填） |
 | 权限 | 查询对所有登录用户开放；写操作限**销售岗（`SALES_STAFF` / `SALES_MANAGER`）或主管级及以上**，越权返回 `code=403`「只有销售岗或主管可以…」 |
 | 关联大客户 | `customerId` 可空。传了则校验 `key_customer` 存在；`customerName` / `customerPhone` 未填时用档案值补齐，填了则以入参为准（渠道昵称常与档案姓名不同）。查询时可按 `customerId` 过滤 |
+| 客户电话脱敏 | 列表查询（`ORD-01`）**不下发完整手机号**：`customerPhone` 不出现在响应 JSON（为 `null` 被 Jackson 省略），只返回 `customerPhoneMasked`（保留前 3 后 4、固定 4 个星号，如 `138****8001`；带空格 / `-` / `+86` 前缀先规整再打码）；详情接口（`ORD-04`）仍返回完整 `customerPhone`（供前端操作栏「眼睛」按需查看与编辑弹窗回填）；`keyword` 仍支持按完整客户电话模糊搜索，但出参同样脱敏 |
 
 **渠道枚举（`channel`）**
 
@@ -5380,9 +5719,11 @@ GET /api/todo/page?page=1&size=20&startDate=2026-11-01&endDate=2026-11-30&status
 
 | 编码 | 名称 | 可做的操作 |
 |---|---|---|
+| `W` | 待审批 | 存在低于建议零售价的明细，**不可编辑**；主管级及以上可审批通过 → `P` / 审批驳回 → `R`（`ORD-10`）；可取消 → `X`、可删除 |
 | `P` | 待发货 | 编辑明细、发货 → `S`、取消 → `X`、删除 |
 | `S` | 已发货 | 标记完成 → `D`、取消 → `X` |
 | `D` | 已完成 | 终态，无操作 |
+| `R` | 已驳回 | 终态（低价审批被驳回），可删除 |
 | `X` | 已取消 | 终态，可删除 |
 
 ### 14.1 `SalesOrderVO`（订单）
@@ -5392,9 +5733,10 @@ GET /api/todo/page?page=1&size=20&startDate=2026-11-01&endDate=2026-11-30&status
 | id | Long | 主键 |
 | orderNo | String | 订单号 |
 | channel / channelText | String / String | 渠道编码 / 中文名 |
-| status / statusText | String / String | 状态码 / 文案 |
+| status / statusText | String / String | 状态码 / 文案：`W` 待审批 / `P` 待发货 / `S` 已发货 / `D` 已完成 / `R` 已驳回 / `X` 已取消 |
 | customerName | String | 客户昵称 / 姓名 |
-| customerPhone | String | 客户电话 |
+| customerPhone | String | 客户电话（**仅 `ORD-04` 详情返回明文；`ORD-01` 列表不下发，恒为 `null` 不序列化**） |
+| customerPhoneMasked | String | 客户电话掩码，如 `138****8001`（列表与详情都返回；未留电话为 `null`） |
 | warehouseId | Long | 发货仓库 ID（`warehouse.id`），即发货地址；老订单可为空 |
 | warehouseName | String | 发货仓库名称，如「上海库」；仓库已删除时为空 |
 | warehouseAddress | String | 发货仓库地址，如「上海市浦东新区新川路180号」 |
@@ -5408,14 +5750,21 @@ GET /api/todo/page?page=1&size=20&startDate=2026-11-01&endDate=2026-11-30&status
 | discountAmount | BigDecimal | 优惠（元） |
 | payAmount | BigDecimal | 实付（元） |
 | shipTime / finishTime | LocalDateTime | 发货 / 完成时间，由状态流转写入 |
+| approveUserId | Long | 审批人 ID（审批过的订单才有值；未审批为空，不出现在 JSON 中） |
+| approveUserName | String | 审批人姓名快照 |
+| approveTime | LocalDateTime | 审批时间 |
+| approveRemark | String | 审批意见（通过可留空；驳回必填原因） |
+| belowRetail | Boolean | 是否存在低于建议零售价的明细（列表 / 详情都返回；无零售价或不低于时为 `false`） |
+| canApprove | Boolean | 当前登录用户能否审批本单：仅「待审批 `W`」且**主管级及以上**为 `true` |
 | operator | String | 经办人（下单时的登录用户姓名） |
-| remark | String | 备注；状态流转会追加「[时间] 状态：备注」留痕行 |
+| remark | String | 备注；状态流转追加「[时间] 状态：备注」、审批追加「[时间] 审批通过 / 审批驳回：意见」留痕行 |
 | itemCount | Integer | 明细行数（几款） |
 | productSummary | String | 商品摘要，如「初音未来、Saber 等 3 款」 |
 | items | `List<SalesOrderItemVO>` | 明细，**仅详情接口返回** |
-| canEdit / canDelete | Boolean | 仅「待发货」为 true |
-| canCancel | Boolean | 待发货 / 已发货为 true |
-| nextStatus / nextStatusText | String | 下一站状态与按钮文案：`S/发货`、`D/标记完成`，终态为空 |
+| canEdit | Boolean | 仅「待发货 `P`」为 true；待审批 / 已发货 / 已完成 / 已驳回 / 已取消均不可编辑 |
+| canDelete | Boolean | 待审批 / 待发货 / 已驳回 / 已取消为 true |
+| canCancel | Boolean | 待审批 / 待发货 / 已发货为 true |
+| nextStatus / nextStatusText | String | 下一站状态与按钮文案：`S/发货`、`D/标记完成`；**待审批（走审批接口）与终态为空** |
 | createTime / updateTime | LocalDateTime | 审计字段 |
 
 **`SalesOrderItemVO`（明细）**
@@ -5426,7 +5775,9 @@ GET /api/todo/page?page=1&size=20&startDate=2026-11-01&endDate=2026-11-30&status
 | productId | Long | 手办商品 ID，可空 |
 | productName | String | 商品名称快照 |
 | productCode | String | SKU 快照 |
-| unitPrice | BigDecimal | 成交单价（元） |
+| unitPrice | BigDecimal | 成交单价（元），可改价（可与建议零售价不同） |
+| retailPrice | BigDecimal | 建议零售价快照（元）；未关联商品 / 商品已删除 / 未设零售价时为空（不出现在 JSON 中） |
+| belowRetail | Boolean | 本行成交单价是否低于建议零售价：`retailPrice > 0 && unitPrice < retailPrice` |
 | quantity | Integer | 件数 |
 | amount | BigDecimal | 小计 = 单价 × 件数，后端算 |
 | remark | String | 备注 |
@@ -5449,9 +5800,11 @@ GET /api/todo/page?page=1&size=20&startDate=2026-11-01&endDate=2026-11-30&status
 | remark | String | 否 | ≤ 500 | 备注 |
 | items | `List<SalesOrderItemRequest>` | 是 | 至少 1 行 | 商品明细 |
 
-**`SalesOrderItemRequest`**：`productId`（可选）、`productName`（必填 ≤ 200）、`productCode`（可选 ≤ 50）、`unitPrice`（必填 ≥ 0，2 位小数）、`quantity`（必填 ≥ 1）、`remark`（可选 ≤ 255）。
+**`SalesOrderItemRequest`**：`productId`（可选）、`productName`（必填 ≤ 200）、`productCode`（可选 ≤ 50）、`unitPrice`（必填 ≥ 0，2 位小数）、`quantity`（必填 ≥ 1）、`remark`（可选 ≤ 255）。**不含零售价**：零售价快照由后端按 `productId` 回查商品档案写入。同一商品允许多行，分别按各自 `unitPrice` 计价。
 
-**`SalesOrderStatusRequest`**：`status`（必填，`S` / `D` / `X`）、`remark`（可选，追加到订单备注留痕）。
+**`SalesOrderApprovalRequest`**（`ORD-10` 审批入参）：`approved`（Boolean，必填，`true` 通过 / `false` 驳回）、`remark`（可选 ≤ 500；**驳回时必填**，通过可留空）。
+
+**`SalesOrderStatusRequest`**：`status`（必填，`S` / `D` / `X`；`W` 只能改成 `X`，`P` / `R` 必须走 `ORD-10`）、`remark`（可选，追加到订单备注留痕）。
 
 ### ORD-01 分页查询订单
 
@@ -5465,7 +5818,7 @@ GET /api/todo/page?page=1&size=20&startDate=2026-11-01&endDate=2026-11-30&status
 | size | long | 每页条数，默认 10，1~500 |
 | keyword | String | 订单号 / 客户名 / 客户电话 / **商品名**模糊匹配 |
 | channel | String | 渠道编码精确匹配 |
-| status | String | `P` / `S` / `D` / `X`，留空查全部 |
+| status | String | `W` / `P` / `S` / `D` / `R` / `X`，留空查全部 |
 | startDate / endDate | LocalDate | 下单时间区间（含当天），按 `order_time` 过滤 |
 
 排序：`orderTime` 倒序，同时间按 id 倒序。
@@ -5484,7 +5837,7 @@ GET /api/todo/page?page=1&size=20&startDate=2026-11-01&endDate=2026-11-30&status
         "status": "P",
         "statusText": "待发货",
         "customerName": "小林",
-        "customerPhone": "13800138001",
+        "customerPhoneMasked": "138****8001",
         "orderTime": "2026-12-01T10:30:00",
         "totalQuantity": 1,
         "itemAmount": 699.00,
@@ -5493,9 +5846,11 @@ GET /api/todo/page?page=1&size=20&startDate=2026-11-01&endDate=2026-11-30&status
         "payAmount": 707.00,
         "itemCount": 1,
         "productSummary": "初音未来 雪未来 1/7",
+        "belowRetail": false,
         "canEdit": true,
         "canCancel": true,
         "canDelete": true,
+        "canApprove": false,
         "nextStatus": "S",
         "nextStatusText": "发货"
       }
@@ -5508,6 +5863,9 @@ GET /api/todo/page?page=1&size=20&startDate=2026-11-01&endDate=2026-11-30&status
 }
 ```
 
+> 说明：上方示例为 `ORD-01` 列表出参，**不含 `customerPhone`**；`ORD-04` 详情在 `customerPhoneMasked` 之外额外返回完整 `"customerPhone": "13800138001"`（前端列表点操作栏「眼睛」时按 id 调详情取完整号码，刷新 / 翻页 / 重新查询恢复打码）。
+> 低价单相关字段：`belowRetail` 表示订单存在低于建议零售价的明细；`canApprove` 仅「待审批 `W`」且当前登录用户为主管级及以上时为 `true`（前端据此在操作列显示「审批通过 / 审批驳回」按钮，待审批单无编辑按钮）。
+
 ### ORD-02 订单统计
 
 `GET /api/orders/summary` · 登录用户
@@ -5515,9 +5873,10 @@ GET /api/todo/page?page=1&size=20&startDate=2026-11-01&endDate=2026-11-30&status
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | total | long | 订单总数（未删除） |
-| pending | long | 待发货单数 |
-| monthOrders | long | 本月订单数（按 `orderTime` 所在自然月，**排除已取消**） |
-| monthAmount | BigDecimal | 本月销售额（实付金额合计，排除已取消） |
+| pending | long | 待发货单数（`P`） |
+| pendingApproval | long | 待审批单数（`W`，待主管审批的低价单） |
+| monthOrders | long | 本月订单数（按 `orderTime` 所在自然月，**排除已取消 `X` 与已驳回 `R`**） |
+| monthAmount | BigDecimal | 本月销售额（实付金额合计，排除已取消 `X` 与已驳回 `R`） |
 
 ### ORD-03 渠道 / 状态字典
 
@@ -5526,13 +5885,13 @@ GET /api/todo/page?page=1&size=20&startDate=2026-11-01&endDate=2026-11-30&status
 ```json
 { "code": 200, "message": "操作成功", "data": {
   "channels": { "PDD": "拼多多", "DOUYIN": "抖音直播", "MINIAPP": "微信小程序" },
-  "statuses": { "P": "待发货", "S": "已发货", "D": "已完成", "X": "已取消" }
+  "statuses": { "P": "待发货", "W": "待审批", "S": "已发货", "D": "已完成", "R": "已驳回", "X": "已取消" }
 } }
 ```
 
 ### ORD-04 订单详情
 
-`GET /api/orders/{id}` · 登录用户 · 返回 `SalesOrderVO`，`items` 为完整明细。
+`GET /api/orders/{id}` · 登录用户 · 返回 `SalesOrderVO`（含 `belowRetail` / `canApprove` / 审批四字段），`items` 为完整明细（每行带 `retailPrice` / `belowRetail`）。**详情返回完整 `customerPhone`**（同时仍返回 `customerPhoneMasked`），供列表操作栏「眼睛」按需查看与编辑弹窗回填。
 
 **错误码**：`1001 订单不存在或已删除`
 
@@ -5540,7 +5899,7 @@ GET /api/todo/page?page=1&size=20&startDate=2026-11-01&endDate=2026-11-30&status
 
 `POST /api/orders` · 销售岗 / 主管级及以上 · `SalesOrderSaveRequest` → `Long`（新订单 id）
 
-规则：状态固定落 `P 待发货`；`operator` 取当前登录用户姓名；金额按明细重算后落库。
+规则：`operator` 取当前登录用户姓名；金额按明细重算后落库；**初始状态由是否低价决定** —— 明细均未低于商品建议零售价（或无建议零售价）落 `P 待发货`，任一行成交单价低于零售价落 `W 待审批`（保存后不会直接变成待发货，需主管走 `ORD-10` 审批）。零售价快照由后端按 `productId` 回查商品档案写入明细，前端不传。
 
 **发货地址口径**：`warehouseId` 指向 `warehouse.id`（只读仓库主数据，必须是正常仓，退货仓返回 `1003`）。留空时新增默认取首个「使用中 + 正常仓」（按 `sort_no` 升序，当前即上海库），编辑不传则保留原值；目前实际发货只有上海库，以后在仓库设置里新增正常仓即可直接选，不用改表。
 
@@ -5563,25 +5922,29 @@ GET /api/todo/page?page=1&size=20&startDate=2026-11-01&endDate=2026-11-30&status
 
 `PUT /api/orders/{id}` · 销售岗 / 主管级及以上 · 明细**整体替换**（先删后插，同一事务）。
 
+**仅「待发货 P」可编辑**；待审批 `W` 不允许编辑（避免改价绕过审批），其他状态也不可编辑。明细重建后重新判定低价：仍低于零售价 → 保持 / 重新进入 `W 待审批`，并清空审批人 / 审批时间 / 审批意见留痕；全部不低于 → `P 待发货`。
+
 发货地址与新增同口径：传 `warehouseId` 时校验并更新，不传则保留原值。收货地址与新增同口径：传三级 + 门牌号时后端重拼 `receiverAddress`；老订单（三列为空、只有整串地址）不传三级时，`addressDetail` / `receiverAddress` 原样保存。
 
-**错误码**：`1001 订单不存在或已删除`；`1000 「已发货」的订单不能改商品明细，只有「待发货」可以编辑`；发货仓库 / 地址相关同 ORD-05。
+**错误码**：`1001 订单不存在或已删除`；`1000 「xxx」的订单不能改商品明细，只有「待发货」可以编辑`（`xxx` 为当前状态文案，如「待审批」「已发货」）；发货仓库 / 地址相关同 ORD-05。
 
 ### ORD-07 订单状态流转
 
 `PUT /api/orders/{id}/status` · 销售岗 / 主管级及以上
 
-合法流转：`P→S`（写 `shipTime`）、`S→D`（写 `finishTime`）、`P→X`、`S→X`。备注非空时追加一行留痕。
+合法流转：`P→S`（写 `shipTime`）、`S→D`（写 `finishTime`）、`P→X`、`S→X`、`W→X`。备注非空时追加一行留痕。
 
-**错误码**：`1000 订单当前是「已发货」，不能改成「待发货」`
+**待审批单限制**：`W→P`（通过）与 `W→R`（驳回）必须走 `ORD-10` 审批接口（有审批权限校验），用本接口改 `P` / `R` 会返回 `1000`；`R` 为终态、`X` 为终态，均不可再流转。
+
+**错误码**：`1000 待审批订单请使用「审批通过 / 审批驳回」，不能直接改状态`；`1000 订单当前是「已发货」，不能改成「待发货」`
 
 ### ORD-08 删除订单
 
 `DELETE /api/orders/{id}` · 销售岗 / 主管级及以上 · 逻辑删除，明细一并删除。
 
-可删状态：`P 待发货`、`X 已取消`。`S 已发货` / `D 已完成` 已产生真实履约记录，不可删除（要作废请走取消）。
+可删状态：`W 待审批`、`P 待发货`、`R 已驳回`、`X 已取消`。`S 已发货` / `D 已完成` 已产生真实履约记录，不可删除（要作废请走取消）。
 
-**错误码**：`1000 「已发货」的订单不能删除：已经发货或完成，产生了真实履约记录…`
+**错误码**：`1000 「已发货」的订单不能删除：已经发货或完成，产生了真实履约记录…`（文案随当前状态变化）
 
 ### ORD-09 大客户购买记录
 
@@ -5614,11 +5977,49 @@ CustomerPurchaseHistoryVO {
 |---|---|---|
 | 1001 | 客户不存在或已被删除 | `customerId` 无效 |
 
+### ORD-10 订单审批（低价单）
+
+`PUT /api/orders/{id}/approval` · **主管级及以上**（`UserRole.canManage`）· `SalesOrderController#approve`
+
+低价单审批入口：录单 / 编辑时产生低于建议零售价的明细，订单进入 `W 待审批`，由主管在此通过或驳回。
+
+**入参**
+
+- Path：`id`（Long，必填）
+- Body：`SalesOrderApprovalRequest`
+
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+|---|---|---|---|---|
+| approved | Boolean | **是** | `true` / `false` | `true` 通过 → `P 待发货`；`false` 驳回 → `R 已驳回` |
+| remark | String | 否 | ≤ 500 字；**驳回必填** | 审批意见；通过可留空 |
+
+**出参**：`Result<Void>`，`message` 为「已审批通过」或「已驳回」
+
+```json
+{ "code": 200, "message": "已审批通过" }
+```
+
+**规则**
+
+- 仅「待审批 `W`」可审批；已通过 / 已驳回 / 已取消等状态返回 `1000`；
+- 通过 → `P 待发货`（此后按正常订单发货）；驳回 → `R 已驳回`（终态，可删除）；
+- 落库审批留痕：`approveUserId / approveUserName / approveTime / approveRemark`，备注追加 `[时间] 审批通过：意见` 或 `[时间] 审批驳回：意见`；
+- 审批权只给主管级及以上：销售专员可以录低价单，但不能自审自己的单。
+
+**错误码**
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有主管级及以上可以审批订单 | 执行级 / 销售专员调用 |
+| 1001 | 订单不存在或已删除 | id 无效 |
+| 1000 | 订单当前是「xxx」，不需要审批 | 状态不是 `W` |
+| 1003 | 驳回请填写原因 | `approved=false` 且 `remark` 为空 / 纯空格 |
+
 ---
 
 ## 15. 回收系统接口
 
-> 页面：**菜单 → 回收系统 → 二手商品回收**（`/recycle/list`，列表与统计）、**新增回收单**（`/recycle/create`，独立建单 / 编辑页）。
+> 页面：**菜单 → 回收系统 → 二手商品回收列表**（`/recycle/list`，列表与统计）、**新增回收单**（`/recycle/create`，独立建单 / 编辑页）。
 > 落库 `recycle_order`（单表，无明细表：一张回收单就是一位客户寄回的一件 / 一批货，名称与件数合计录在单头）。
 > 业务流程：客户同意把闲置手办卖回工作室 → 建单（待收货）→ 客户寄货到工作室 → 工作室确认收货（待验货）→ 验货通过则按最终收购价收购并打款（已收购）；验货不通过则退回（已退回）。
 > 二次上架 / 拍卖**不在本系统内**（后续由其他模块承接，回收单只负责把货从客户手里收回来并记清打款）。
@@ -5631,7 +6032,9 @@ CustomerPurchaseHistoryVO {
 | 单号 `recycleNo` | 留空时后端生成 `RC + yyyyMMdd + 4 位流水`（取号包含已逻辑删除的记录，避免重号）；手填要求在未删除记录内唯一，重复报 `1002`；**编辑时忽略 `recycleNo`，保留原单号** |
 | 状态流转 | `P 待收货 → R 待验货 → D 已收购`；`R → J 已退回`；`P → X 已取消`。单向不可回退、原地不动也拒绝（`1000`）；详见 §13.30 |
 | 编辑 / 删除限制 | 仅「待收货」可编辑（`REC-06`）；仅「已取消」可删除（`REC-08`，逻辑删除）。已收购 / 已退回的单据要留档对账，不可删 |
-| 可空字段 | 建单只强制客户姓名 + 回收商品名称 + 件数（≥1），电话 / 成色 / 期望价 / 初估 / 寄回物流 / 备注都可后补；编辑传空（`null` 或空串）表示清空该项（实体可空字段均为 `FieldStrategy.ALWAYS`，如清掉填错的快递单号 / 初估报价） |
+| 可空字段 | 建单只强制客户姓名 + 回收商品名称 + 件数（≥1），展示图片 / 电话 / 成色 / 期望价 / 初估 / 寄回物流 / 备注都可后补；编辑传空（`null` 或空串）表示清空该项（实体可空字段均为 `FieldStrategy.ALWAYS`，如清掉填错的快递单号 / 初估报价 / 展示图片） |
+| 展示图片 `imageUrl` | 每单一张展示图（≤500 字符，可空）：可填 `/uploads/products/...`（复用商品上传接口 `PRO-07 POST /api/product/upload` 返回地址，登录即可，任意角色，JPG / PNG / GIF / WEBP、≤5MB）或外链；列表在「回收单号」后单独一列展示缩略图（无图为「无图」占位，有图可点击放大），详情抽屉同步展示 |
+| 客户电话脱敏 | 列表查询（`REC-01`）**不下发完整手机号**：`customerPhone` 不出现在响应 JSON（为 `null` 被 Jackson 省略），只返回 `customerPhoneMasked`（保留前 3 后 4、固定 4 个星号，如 `138****8001`；带空格 / `-` / `+86` 前缀先规整再打码）；详情接口（`REC-04`）仍返回完整 `customerPhone`（供前端操作栏「眼睛」查看与编辑回填）；`keyword` 仍支持按完整客户电话模糊搜索，但出参同样脱敏 |
 | 关联大客户 | `customerId` 可空（散客也能收）；传了必须存在（未删除的 `key_customer`），否则 `1003`。`customerName` / `customerPhone` 未填时用档案补齐，填了则以入参为准（均为建单时的快照，档案改名换号不影响历史单） |
 | 权限 | 查询（`REC-01`~`REC-04`）对所有登录用户开放；写操作（`REC-05`~`REC-08`）限**销售岗（`SALES_STAFF` / `SALES_MANAGER`）或主管级及以上**，越权返回 `code=403`「只有销售岗或主管级及以上可以维护回收单」。前端菜单「新增回收单」与 `/recycle/create` 路由守卫同口径 |
 | 出参操作标识 | `RecycleOrderVO` 带 `canEdit / canReceive / canInspect / canCancel / canDelete`，由后端按「当前用户有写权限且状态允许」算好（`canReceive` = P 可确认收货，`canInspect` = R 可验货处理），前端据此渲染列表操作栏，避免「按钮能点但接口 403」 |
@@ -5642,9 +6045,10 @@ CustomerPurchaseHistoryVO {
 {
   "id": 1,
   "recycleNo": "RC202612180001",
+  "imageUrl": "/uploads/products/43b0f93b-38d8-438e-958c-94d12b66e3c1.jpg",
   "customerId": 1,
   "customerName": "沈亦舟",
-  "customerPhone": "13800138001",
+  "customerPhoneMasked": "138****8001",
   "itemName": "初音未来 1/7 手办 日版初版",
   "itemCondition": "MISB",
   "itemConditionText": "全新未拆",
@@ -5676,8 +6080,9 @@ CustomerPurchaseHistoryVO {
 |---|---|---|
 | `id` | Long | 主键 |
 | `recycleNo` | String | 回收单号 `RC + yyyyMMdd + 4 位` |
+| `imageUrl` | String | 展示图片 URL（可空；`/uploads/products/...` 或外链），列表缩略图与详情共用 |
 | `customerId` | Long | 关联大客户 `key_customer.id`，可空（散客） |
-| `customerName` / `customerPhone` | String | 客户姓名 / 电话快照 |
+| `customerName` / `customerPhone` / `customerPhoneMasked` | String | 客户姓名 / **完整电话（仅 `REC-04` 详情返回；`REC-01` 列表不下发，恒为 `null` 不序列化）** / 打码电话（列表与详情都返回，如 `138****8001`） |
 | `itemName` | String | 回收商品名称 / 描述 |
 | `itemCondition` / `itemConditionText` | String | 成色编码（§13.31，可空）/ 中文名 |
 | `quantity` | Integer | 回收件数 |
@@ -5691,6 +6096,8 @@ CustomerPurchaseHistoryVO {
 | `operator` | String | 建单人（当前登录用户姓名） |
 | `createTime` / `updateTime` | LocalDateTime | 建单 / 更新时间 |
 | `canEdit` / `canReceive` / `canInspect` / `canCancel` / `canDelete` | Boolean | 当前用户可做的操作（见 §15.0） |
+
+> 说明：上方示例为 `REC-01` 列表出参，**不含 `customerPhone`**；`REC-04` 详情在 `customerPhoneMasked` 之外额外返回完整 `"customerPhone": "13800138001"`（前端列表点操作栏「眼睛」时按 id 调详情取完整号码，刷新 / 翻页恢复打码）。
 
 ### 15.2 `RecycleOrderQuery`（`REC-01` 查询入参）
 
@@ -5709,6 +6116,7 @@ CustomerPurchaseHistoryVO {
 | 字段 | 类型 | 必填 | 校验 / 说明 |
 |---|---|---|---|
 | `recycleNo` | String | 否 | ≤40；新增留空自动生成，手填校验未删除记录内唯一；**编辑忽略** |
+| `imageUrl` | String | 否 | ≤500（`@Size`「展示图片地址最多 500 个字符」）；展示图片 URL，可传 `/api/product/upload` 返回的 `/uploads/products/...` 或外链；传 `null` / 空串清空 |
 | `customerId` | Long | 否 | 关联大客户 ID，传了必须存在（`1003`） |
 | `customerName` | String | **是** | `@NotBlank` ≤80 |
 | `customerPhone` | String | 否 | ≤30；`^$|^[0-9+\-\s]{6,30}$`（只接受数字、空格、+、-） |
@@ -5736,7 +6144,7 @@ CustomerPurchaseHistoryVO {
 - 权限：登录用户。
 - 入参：`RecycleOrderQuery`（§15.2），query string 绑定。
 - 出参：`PageResult<RecycleOrderVO>`。
-- 说明：默认按建单时间倒序；`endDate` 按次日零点前比较，包含当天最后一刻的单。
+- 说明：默认按建单时间倒序；`endDate` 按次日零点前比较，包含当天最后一刻的单。**列表出参脱敏**：`customerPhone` 恒为 `null`（不序列化），只下发 `customerPhoneMasked`；`imageUrl` 随行返回。
 
 #### REC-02 `GET /api/recycle/summary` 回收单统计
 
@@ -5772,17 +6180,17 @@ CustomerPurchaseHistoryVO {
 #### REC-04 `GET /api/recycle/{id}` 回收单详情
 
 - 权限：登录用户。
-- 出参：`RecycleOrderVO`。不存在或已删除返回 `1001`「回收单不存在或已被删除」。
+- 出参：`RecycleOrderVO`。不存在或已删除返回 `1001`「回收单不存在或已被删除」。**详情返回完整 `customerPhone`**（同时仍返回 `customerPhoneMasked`），供列表操作栏「眼睛」按需查看与编辑回填。
 
 #### REC-05 `POST /api/recycle` 新增回收单
 
 - 权限：销售岗 / 主管级及以上（否则 `403`）。
 - 入参：`RecycleOrderSaveRequest`（§15.3）。
 - 出参：`Long`（新单 id）。
-- 规则：初始状态固定 `P 待收货`；`operator` 取当前登录用户姓名；`recycleNo` 留空按 `RC + yyyyMMdd + 4 位` 生成（含已删除记录取最大号 +1），手填则校验未删除记录内唯一；`customerPhone` 未填且传了 `customerId` 时取档案电话补齐；`customerName` 始终以入参为准。
+- 规则：初始状态固定 `P 待收货`；`operator` 取当前登录用户姓名；`recycleNo` 留空按 `RC + yyyyMMdd + 4 位` 生成（含已删除记录取最大号 +1），手填则校验未删除记录内唯一；`imageUrl` 去空格后落库（空存 `NULL`）；`customerPhone` 未填且传了 `customerId` 时取档案电话补齐；`customerName` 始终以入参为准。
 
 ```json
-{ "customerId": 1, "customerName": "沈亦舟", "customerPhone": "", "itemName": "初音未来 1/7 手办 日版初版", "itemCondition": "MISB", "quantity": 1, "expectedAmount": 680, "offerAmount": 600, "remark": "客户说盒角有磕碰，已拍图确认" }
+{ "imageUrl": "/uploads/products/43b0f93b-38d8-438e-958c-94d12b66e3c1.jpg", "customerId": 1, "customerName": "沈亦舟", "customerPhone": "", "itemName": "初音未来 1/7 手办 日版初版", "itemCondition": "MISB", "quantity": 1, "expectedAmount": 680, "offerAmount": 600, "remark": "客户说盒角有磕碰，已拍图确认" }
 ```
 
 | code | message | 场景 |
@@ -5797,7 +6205,7 @@ CustomerPurchaseHistoryVO {
 
 - 权限：销售岗 / 主管级及以上（否则 `403`）。
 - 入参：路径 `id` + `RecycleOrderSaveRequest`（§15.3）。
-- 规则：**仅「待收货」可编辑**，否则 `1000`「只有「待收货」的回收单可以编辑，当前状态：xxx」；`recycleNo` 忽略（不改单号）、状态不改；传空（`null` / 空串）清空对应可空字段（`customerId`、`customerPhone`、`itemCondition`、`expectedAmount`、`offerAmount`、`expressCompany`、`trackingNo`、`remark`）；`customerPhone` 传空时若关联了 `customerId` 会以档案电话补齐（与新增一致）。
+- 规则：**仅「待收货」可编辑**，否则 `1000`「只有「待收货」的回收单可以编辑，当前状态：xxx」；`recycleNo` 忽略（不改单号）、状态不改；传空（`null` / 空串）清空对应可空字段（`imageUrl`、`customerId`、`customerPhone`、`itemCondition`、`expectedAmount`、`offerAmount`、`expressCompany`、`trackingNo`、`remark`）；`customerPhone` 传空时若关联了 `customerId` 会以档案电话补齐（与新增一致）。
 
 | code | message | 场景 |
 |---|---|---|
@@ -6655,18 +7063,20 @@ CustomerPurchaseHistoryVO {
 
 > 页面：**菜单 → 订单管理 → 拍卖订单**（`/order/auction/list`，列表 + 统计）、**新增拍卖订单**（`/order/auction/create`，独立建单 / 编辑页，`?id=` 进入编辑）。
 > 落库 `auction_order`（单表，一件拍品一单，不设明细表：拍品名称 / SKU / 一口价 / 件数直接录在单头）。
-> 业务口径：直播间一口价拍卖，拍品多为二手（记成色），也可以是全新；**只记交易、不扣库存**（成色沿用回收系统的 `MISB / OPENED / DISPLAYED / DAMAGED` 编码，两表互不引用）。
+> 业务口径：直播间一口价拍卖，拍品多为二手，也可以是全新；**产品状态可多选、可留空**（沿用回收成色的编码 `MISB / OPENED / DISPLAYED / DAMAGED`，但**多选**存逗号分隔串，两模块互不引用）；每单可附一张**展示图片** `imageUrl` 用于列表辨认具体拍品；**只记交易、不扣库存**；买家手机号在列表接口不下发，只给掩码 `customerPhoneMasked`，完整号码只在详情接口返回，前端在操作栏点「眼睛」按需获取。
 
 ### 18.0 通用约定
 
 | 项 | 约定 |
 |---|---|
 | 金额口径 | `price` 一口价（含税成交单价，>0）、`quantity` 件数（≥1）、`totalAmount = price × quantity` 由后端重算（保留 2 位小数） |
-| 拍品类型与成色 | `secondHand` 不传按 `true`（二手）；只有二手记 `itemCondition`（`MISB 全新未拆 / OPENED 已拆未摆 / DISPLAYED 已摆无盒 / DAMAGED 有损 / 缺件`，可空），传了非法值 `1003`「拍品成色不存在：xxx」；全新拍品强制清空成色（`itemCondition = null`） |
+| 拍品类型与产品状态 | `secondHand` 不传按 `true`（二手），只表示拍品分类（二手拍品 / 全新拍品），不再影响产品状态。`productStatuses` 为**产品状态编码数组（多选，可留空）**，合法编码：`MISB 全新未拆 / OPENED 已拆未摆 / DISPLAYED 已摆无盒 / DAMAGED 有损 / 缺件`；二手与全新拍品都可选、可选多项，后端按入参顺序去重后以 `,` 拼接落库 `product_status`，全空存 `NULL`；任一编码非法返回 `1003`「产品状态不存在：xxx」 |
+| 展示图片 `imageUrl` | 每单一张展示图（≤500 字符，可空）：可填 `/uploads/products/...`（复用商品上传接口 `PRO-07 POST /api/product/upload` 返回的地址，登录即可，任意角色，JPG / PNG / GIF / WEBP、≤5MB）或外链；列表在「拍卖单号」后单独一列展示缩略图（无图为「无图」占位，有图可点击放大）；编辑传 `null` / 空串清空 |
+| 买家电话脱敏 | 列表查询（`AUC-01`）**不下发完整手机号**：`customerPhone` 不出现在响应 JSON（为 `null` 被 Jackson 省略），只返回 `customerPhoneMasked`（保留前 3 后 4、固定 4 个星号，如 `138****8001`；带空格 / `-` / `+86` 前缀先规整再打码）；详情接口（`AUC-04`）仍返回完整 `customerPhone`（供前端操作栏「眼睛」查看与编辑回填）；`keyword` 仍支持按完整买家电话模糊搜索，但出参同样脱敏 |
 | 单号 `auctionNo` | 留空时后端生成 `AU + yyyyMMdd + 4 位流水`（取号包含已逻辑删除的记录，避免重号；当日用尽 `1000`「当日拍卖单号已用尽，请手动填写拍卖单号」）；手填要求在未删除记录内唯一，重复报 `1002`「拍卖单号已存在：xxx」；**编辑时忽略 `auctionNo`，保留原单号** |
 | 状态流转 | 与销售订单同一状态机（`SalesOrderStatus`）：`P 待发货 → S 已发货 → D 已完成`，`P / S` 可取消成 `X`；单向不可回退、原地不动也拒绝（`1000`）。`P → S` 写 `shipTime`、`S → D` 写 `finishTime`；流转备注以 `[yyyy-MM-dd HH:mm] 状态：备注` 追加到 `remark` |
-| 编辑 / 删除限制 | 仅「待发货」（`P`）可编辑（`AUC-06`），编辑传空（`null` / 空串）清空客户 / 成色 / 地址 / 备注等可空字段；仅「待发货」与「已取消」可删除（`AUC-08`，逻辑删除），已发货 / 已完成要留档对账不可删 |
-| 可空字段 | 建单只强制拍品名称 + 成交时间 + 一口价 + 件数 + 买家姓名（或关联大客户）；直播场次 / SKU / 成色 / 电话 / 仓库 / 地址 / 备注都可空 |
+| 编辑 / 删除限制 | 仅「待发货」（`P`）可编辑（`AUC-06`），编辑传空（`null` / 空串）清空展示图片 / 产品状态 / 客户 / 地址 / 备注等可空字段；仅「待发货」与「已取消」可删除（`AUC-08`，逻辑删除），已发货 / 已完成要留档对账不可删 |
+| 可空字段 | 建单只强制拍品名称 + 成交时间 + 一口价 + 件数 + 买家姓名（或关联大客户）；直播场次 / SKU / 展示图片 / 产品状态 / 电话 / 仓库 / 地址 / 备注都可空 |
 | 关联大客户 | `customerId` 可空（散客也能拍下）；传了必须存在（未删除的 `key_customer`），否则 `1003`；`customerName` / `customerPhone` 未填时用档案补齐，填了以入参为准（均为成交时快照） |
 | 发货地址 / 收货地址 | `warehouseId` 可空：不传默认取首个「使用中 + 正常仓」（按 `sort_no` 升序，当前即上海库）；传了必须存在且不能是退货仓（否则 `1003`「发货仓库不存在或已被删除」/「退货仓不能作为发货地址」）。收货地址支持省市区三段 + 门牌号，完整地址由后端拼（口径同 §14.0） |
 | 权限 | 查询（`AUC-01`~`AUC-04`）对所有登录用户开放；写操作（`AUC-05`~`AUC-08`）限**销售岗（`SALES_STAFF` / `SALES_MANAGER`）或主管级及以上**，越权返回 `code=403`「只有销售岗或主管可以维护拍卖订单」。前端菜单「新增拍卖订单」与 `/order/auction/create` 路由守卫同口径 |
@@ -6678,21 +7088,22 @@ CustomerPurchaseHistoryVO {
 {
   "id": 1,
   "auctionNo": "AU202612200001",
+  "imageUrl": "/uploads/products/43b0f93b-38d8-438e-958c-94d12b66e3c1.jpg",
   "auctionSession": "抖音直播 · 12月20日晚场",
   "auctionTime": "2026-12-20T20:30:00",
   "productId": null,
   "productName": "初音未来 雪未来 1/7 手办",
   "productCode": null,
   "secondHand": true,
-  "itemCondition": "OPENED",
-  "itemConditionText": "已拆未摆",
   "secondHandText": "二手",
+  "productStatuses": ["OPENED", "DAMAGED"],
+  "productStatusTexts": ["已拆未摆", "有损 / 缺件"],
   "price": 680.00,
   "quantity": 1,
   "totalAmount": 680.00,
   "customerId": 1,
   "customerName": "沈亦舟",
-  "customerPhone": "13800138001",
+  "customerPhoneMasked": "138****8001",
   "warehouseId": 1,
   "warehouseName": "上海库",
   "warehouseAddress": "上海市浦东新区新川路180号",
@@ -6721,15 +7132,16 @@ CustomerPurchaseHistoryVO {
 |---|---|---|
 | `id` | Long | 主键 |
 | `auctionNo` | String | 拍卖单号 `AU + yyyyMMdd + 4 位` |
+| `imageUrl` | String | 展示图片 URL（可空；`/uploads/products/...` 或外链），列表缩略图与详情共用 |
 | `auctionSession` | String | 直播场次说明（可空） |
 | `auctionTime` | LocalDateTime | 成交时间 |
 | `productId` | Long | 关联手办商品 `figure_product.id`，可空（未建档拍品） |
 | `productName` / `productCode` | String | 拍品名称 / SKU 快照 |
-| `secondHand` / `secondHandText` | Boolean / String | 是否二手拍品 / 文案（二手 / 全新） |
-| `itemCondition` / `itemConditionText` | String | 二手成色编码（可空，全新为 `null`）/ 中文名 |
+| `secondHand` / `secondHandText` | Boolean / String | 是否二手拍品 / 文案（二手 / 全新），仅作分类 |
+| `productStatuses` / `productStatusTexts` | List\<String\> / List\<String\> | 产品状态编码数组（多选，保序去重，可空数组）/ 对应中文名（`MISB 全新未拆`、`OPENED 已拆未摆`、`DISPLAYED 已摆无盒`、`DAMAGED 有损 / 缺件`）；列表单独一列展示 |
 | `price` / `quantity` / `totalAmount` | BigDecimal / Integer / BigDecimal | 一口价 / 件数 / 成交金额（`price × quantity`，后端算） |
 | `customerId` | Long | 关联大客户 `key_customer.id`，可空（散客） |
-| `customerName` / `customerPhone` | String | 买家姓名 / 电话快照 |
+| `customerName` / `customerPhone` / `customerPhoneMasked` | String | 买家姓名 / **完整电话（仅 `AUC-04` 详情返回；`AUC-01` 列表不下发，恒为 `null` 不序列化）** / 打码电话（列表与详情都返回，如 `138****8001`） |
 | `warehouseId` / `warehouseName` / `warehouseAddress` | Long / String / String | 发货仓库 ID / 名称 / 地址（列表与详情按页批量补齐） |
 | `province` / `city` / `district` / `addressDetail` | String | 收货地址三段 + 门牌号（可空） |
 | `receiverAddress` | String | 完整收货地址（后端拼接，列表 / 详情唯一读口） |
@@ -6740,6 +7152,8 @@ CustomerPurchaseHistoryVO {
 | `createTime` / `updateTime` | LocalDateTime | 创建 / 更新时间 |
 | `canEdit` / `canCancel` / `canDelete` | Boolean | 当前用户可做的操作（见 §18.0） |
 | `nextStatus` / `nextStatusText` | String | 下一步状态与动作文案（`P` → `S` 发货，`S` → `D` 完成，终态为 `null`） |
+
+> 说明：上方示例为 `AUC-01` 列表出参，**不含 `customerPhone`**；`AUC-04` 详情在 `customerPhoneMasked` 之外额外返回完整 `"customerPhone": "13800138001"`（前端列表点操作栏「眼睛」时按 id 调详情取完整号码，刷新 / 翻页恢复打码）。
 
 ### 18.2 `AuctionOrderQuery`（`AUC-01` 查询入参）
 
@@ -6757,13 +7171,14 @@ CustomerPurchaseHistoryVO {
 | 字段 | 类型 | 必填 | 校验 / 说明 |
 |---|---|---|---|
 | `auctionNo` | String | 否 | ≤40；新增留空自动生成，手填校验未删除记录内唯一；**编辑忽略** |
+| `imageUrl` | String | 否 | ≤500（`@Size`「展示图片地址最多 500 个字符」）；展示图片 URL，可传 `/api/product/upload` 返回的 `/uploads/products/...` 或外链；传 `null` / 空串清空 |
 | `auctionSession` | String | 否 | ≤100 |
 | `auctionTime` | LocalDateTime | **是** | `@NotNull`，格式 `yyyy-MM-dd HH:mm:ss` |
 | `productId` | Long | 否 | 关联商品 ID（不校验存在，仅作关联展示） |
 | `productName` | String | **是** | `@NotBlank` ≤200 |
 | `productCode` | String | 否 | ≤50 |
-| `secondHand` | Boolean | 否 | 不传按 `true`；`false` 时后端强制清空成色 |
-| `itemCondition` | String | 否 | ≤20；仅二手生效，填了必须是 `MISB / OPENED / DISPLAYED / DAMAGED`（`1003`） |
+| `secondHand` | Boolean | 否 | 不传按 `true`；仅表示二手 / 全新分类，**不再影响**产品状态 |
+| `productStatuses` | List\<String\> | 否 | 产品状态多选（`@Size(max = 10)`「产品状态最多选择 10 项」）；每项须为 `MISB / OPENED / DISPLAYED / DAMAGED`，非法返回 `1003`「产品状态不存在：xxx」；后端去重保序后以 `,` 拼接落库，空数组 / 不传存 `NULL`；二手与全新均可选 |
 | `price` | BigDecimal | **是** | `@NotNull @DecimalMin("0.01")`，最多 10 位整数 2 位小数；≤0 返回 `1003`「一口价必须大于 0」 |
 | `quantity` | Integer | **是** | `@NotNull @Min(1)` |
 | `customerId` | Long | 否 | 关联大客户 ID，传了必须存在（`1003`） |
@@ -6789,7 +7204,7 @@ CustomerPurchaseHistoryVO {
 - 权限：登录用户。
 - 入参：`AuctionOrderQuery`（§18.2），query string 绑定。
 - 出参：`PageResult<AuctionOrderVO>`。
-- 说明：按成交时间倒序、再按 id 倒序；`endDate` 按次日零点前比较，包含当天最后一刻的单；列表与详情均按权限填好 `canEdit / canCancel / canDelete / nextStatus / nextStatusText`。
+- 说明：按成交时间倒序、再按 id 倒序；`endDate` 按次日零点前比较，包含当天最后一刻的单；列表与详情均按权限填好 `canEdit / canCancel / canDelete / nextStatus / nextStatusText`。**列表出参脱敏**：`customerPhone` 恒为 `null`（不序列化），只下发 `customerPhoneMasked`；`imageUrl`、`productStatuses`、`productStatusTexts` 随行返回。
 
 #### AUC-02 `GET /api/auction-orders/summary` 拍卖订单统计
 
@@ -6812,7 +7227,7 @@ CustomerPurchaseHistoryVO {
 #### AUC-03 `GET /api/auction-orders/dicts` 拍卖订单字典
 
 - 权限：登录用户。
-- 出参：`Map`，固定两个键：
+- 出参：`Map`，固定两个键（`conditions` 键名沿用，值为产品状态多选字典 `编码 → 中文名`）：
 
 ```json
 {
@@ -6821,20 +7236,22 @@ CustomerPurchaseHistoryVO {
 }
 ```
 
+- 说明：前端新增 / 编辑页「产品状态」多选下拉与筛选选项均取 `conditions`；`productStatuses` 入参传其键名数组。
+
 #### AUC-04 `GET /api/auction-orders/{id}` 拍卖订单详情
 
 - 权限：登录用户。
-- 出参：`AuctionOrderVO`。不存在或已删除返回 `1001`「拍卖订单不存在或已删除」。
+- 出参：`AuctionOrderVO`。不存在或已删除返回 `1001`「拍卖订单不存在或已删除」。**详情返回完整 `customerPhone`**（同时仍返回 `customerPhoneMasked`），供列表操作栏「眼睛」按需查看与编辑页回填。
 
 #### AUC-05 `POST /api/auction-orders` 新增拍卖订单
 
 - 权限：销售岗 / 主管级及以上（否则 `403`「只有销售岗或主管可以维护拍卖订单」）。
 - 入参：`AuctionOrderSaveRequest`（§18.3）。
 - 出参：`Long`（新单 id）。
-- 规则：初始状态固定 `P 待发货`；`operator` 取当前登录用户姓名；`auctionNo` 留空按 `AU + yyyyMMdd + 4 位` 生成，手填校验未删除记录内唯一；`totalAmount = price × quantity`；全新拍品强制清空成色；`customerId` 不存在返回 `1003`；`customerName` 未填时取档案姓名。
+- 规则：初始状态固定 `P 待发货`；`operator` 取当前登录用户姓名；`auctionNo` 留空按 `AU + yyyyMMdd + 4 位` 生成，手填校验未删除记录内唯一；`totalAmount = price × quantity`；`productStatuses` 逐项校验合法性（非法 `1003`「产品状态不存在：xxx」）、去重保序后逗号拼接落库（空则不存）；`imageUrl` 去空格后落库（空存 `NULL`）；`customerId` 不存在返回 `1003`；`customerName` 未填时取档案姓名；出参仍为 `Long` 新单 id。
 
 ```json
-{ "auctionSession": "抖音直播 · 12月20日晚场", "auctionTime": "2026-12-20 20:30:00", "productName": "初音未来 雪未来 1/7 手办", "secondHand": true, "itemCondition": "OPENED", "price": 680, "quantity": 1, "customerId": 1, "province": "上海市", "city": "市辖区", "district": "浦东新区", "addressDetail": "张江路 88 号", "remark": "盒说齐全" }
+{ "imageUrl": "/uploads/products/43b0f93b-38d8-438e-958c-94d12b66e3c1.jpg", "auctionSession": "抖音直播 · 12月20日晚场", "auctionTime": "2026-12-20 20:30:00", "productName": "初音未来 雪未来 1/7 手办", "secondHand": true, "productStatuses": ["OPENED", "DAMAGED"], "price": 680, "quantity": 1, "customerId": 1, "province": "上海市", "city": "市辖区", "district": "浦东新区", "addressDetail": "张江路 88 号", "remark": "盒说齐全" }
 ```
 
 | code | message | 场景 |
@@ -6842,7 +7259,8 @@ CustomerPurchaseHistoryVO {
 | 403 | 只有销售岗或主管可以维护拍卖订单 | 无写权限角色调用 |
 | 1000 | 当日拍卖单号已用尽，请手动填写拍卖单号 | 自动取号超过 9999 |
 | 1002 | 拍卖单号已存在：xxx | 手填单号与未删除记录重复 |
-| 1003 | 拍品成色不存在：xxx | `itemCondition` 非字典值 |
+| 1003 | 产品状态不存在：xxx | `productStatuses` 含非字典编码 |
+| 1003 | 产品状态最多选择 10 项 / 展示图片地址最多 500 个字符 | `productStatuses` / `imageUrl` 超限 |
 | 1003 | 一口价必须大于 0 / 件数至少为 1 | 金额 / 件数越界 |
 | 1003 | 请填写买家姓名（或选择关联大客户） / 关联的大客户不存在或已被删除 | 买家信息缺失或无效 |
 | 1003 | 发货仓库不存在或已被删除 / 退货仓不能作为发货地址 | `warehouseId` 无效 |
@@ -6853,7 +7271,7 @@ CustomerPurchaseHistoryVO {
 
 - 权限：销售岗 / 主管级及以上（否则 `403`）。
 - 入参：路径 `id` + `AuctionOrderSaveRequest`（§18.3）。
-- 规则：**仅「待发货」可编辑**，否则 `1000`「「xxx」的拍卖订单不能编辑，只有「待发货」可以编辑」；`auctionNo` 忽略（不改单号）、状态不改；传空清空对应可空字段（成色 / 客户 / 电话 / 地址 / 备注等）；金额与成交额按入参重算。
+- 规则：**仅「待发货」可编辑**，否则 `1000`「「xxx」的拍卖订单不能编辑，只有「待发货」可以编辑」；`auctionNo` 忽略（不改单号）、状态不改；传空清空对应可空字段（展示图片 `imageUrl: null` / `productStatuses: []` / 客户 / 电话 / 地址 / 备注等）；金额与成交额按入参重算。
 
 | code | message | 场景 |
 |---|---|---|
@@ -6904,6 +7322,7 @@ CustomerPurchaseHistoryVO {
 | 单号 `presaleNo` | 留空生成 `PS + yyyyMMdd + 4 位流水`（取号包含已逻辑删除的记录；当日用尽 `1000`「当日预售单号已用尽，请手动填写预售单号」）；手填未删除内唯一，重复 `1002`「预售单号已存在：xxx」；**编辑忽略并保留原单号** |
 | 编辑 / 删除限制 | 「待付定金」「已付定金」「待付尾款」（`P / A / B`）可编辑（`PRS-06`），传空清空可空字段；仅「待付定金」「已取消」（`P / X`）可删除（`PRS-08`，逻辑删除），已收定金 / 已完成要留档对账不可删 |
 | 可空字段 | 建单只强制预售商品名称 + 预售时间 + 预售价 + 件数 + 定金 + 客户姓名（或关联大客户）；SKU / 到货说明 / 电话 / 仓库 / 地址 / 备注都可空 |
+| 客户电话脱敏 | `customer_phone` 明文仍落库（建单快照）；列表接口（`PRS-01`）不下发明文，`customerPhone` 恒为 `null`、只给 `customerPhoneMasked`（保留前 3 后 4，如 `138****8001`）；详情接口（`PRS-04`）返回完整 `customerPhone`，供列表操作栏「眼睛」按需查看与编辑页回填。`keyword` 仍可按完整电话搜索（出参脱敏） |
 | 关联大客户 / 地址 | 同 §18.0（`customerId` 可空、传了必须存在；电话未填用档案补齐；发货仓库缺省首个使用中正常仓；收货地址三段 + 门牌号由后端拼接）；编辑时不传 `warehouseId` 保持原发货仓 |
 | 权限 | 查询（`PRS-01`~`PRS-04`）对所有登录用户开放；写操作（`PRS-05`~`PRS-08`）限**销售岗（`SALES_STAFF` / `SALES_MANAGER`）或主管级及以上**，越权返回 `code=403`「只有销售岗或主管可以维护预售订单」。前端菜单「新增预售订单」与 `/order/presale/create` 路由守卫同口径 |
 | 出参操作标识 | `PresaleOrderVO` 带 `canEdit / canCancel / canDelete / nextStatus / nextStatusText`，由后端按「当前用户有写权限且状态允许」算好（`nextStatusText`：`A` → 确认收定金、`B` → 确认到货、`D` → 确认收尾款），前端据此渲染列表操作栏 |
@@ -6926,7 +7345,7 @@ CustomerPurchaseHistoryVO {
   "arrivalNote": "预计 2027 年 3 月到货，以实际到货为准",
   "customerId": 1,
   "customerName": "沈亦舟",
-  "customerPhone": "13800138001",
+  "customerPhoneMasked": "138****8001",
   "warehouseId": 1,
   "warehouseName": "上海库",
   "warehouseAddress": "上海市浦东新区新川路180号",
@@ -6955,6 +7374,8 @@ CustomerPurchaseHistoryVO {
 }
 ```
 
+> 说明：上方示例为 `PRS-01` 列表出参，**不含 `customerPhone`**；`PRS-04` 详情在 `customerPhoneMasked` 之外额外返回完整 `"customerPhone": "13800138001"`（前端列表点操作栏「眼睛」时按 id 调详情取完整号码，刷新 / 翻页恢复打码）。
+
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `id` | Long | 主键 |
@@ -6967,7 +7388,9 @@ CustomerPurchaseHistoryVO {
 | `depositAmount` / `balanceAmount` | BigDecimal | 定金 / 尾款（`totalAmount − depositAmount`） |
 | `arrivalNote` | String | 到货说明（自由文本，不设时效） |
 | `customerId` | Long | 关联大客户 `key_customer.id`，可空（散客） |
-| `customerName` / `customerPhone` | String | 客户姓名 / 电话快照 |
+| `customerName` | String | 客户姓名 / 昵称 |
+| `customerPhone` | String | 完整客户电话：仅 `PRS-04` 详情返回；`PRS-01` 列表不下发，恒为 `null` |
+| `customerPhoneMasked` | String | 客户电话掩码（保留前 3 后 4，如 `138****8001`），列表展示用 |
 | `warehouseId` / `warehouseName` / `warehouseAddress` | Long / String / String | 发货仓库 ID / 名称 / 地址 |
 | `province` / `city` / `district` / `addressDetail` | String | 收货地址三段 + 门牌号 |
 | `receiverAddress` | String | 完整收货地址（后端拼接） |
@@ -7028,7 +7451,7 @@ CustomerPurchaseHistoryVO {
 - 权限：登录用户。
 - 入参：`PresaleOrderQuery`（§19.2），query string 绑定。
 - 出参：`PageResult<PresaleOrderVO>`。
-- 说明：按预售时间倒序、再按 id 倒序；`endDate` 按次日零点前比较；列表与详情均按权限填好 `canEdit / canCancel / canDelete / nextStatus / nextStatusText`。
+- 说明：按预售时间倒序、再按 id 倒序；`endDate` 按次日零点前比较；列表与详情均按权限填好 `canEdit / canCancel / canDelete / nextStatus / nextStatusText`。**列表脱敏**：`customerPhone` 不下发（恒为 `null`），只给 `customerPhoneMasked`；`keyword` 仍可按完整电话搜索，出参脱敏。
 
 #### PRS-02 `GET /api/presale-orders/summary` 预售订单统计
 
@@ -7073,7 +7496,7 @@ CustomerPurchaseHistoryVO {
 #### PRS-04 `GET /api/presale-orders/{id}` 预售订单详情
 
 - 权限：登录用户。
-- 出参：`PresaleOrderVO`。不存在或已删除返回 `1001`「预售订单不存在或已删除」。
+- 出参：`PresaleOrderVO`。不存在或已删除返回 `1001`「预售订单不存在或已删除」。**详情返回完整 `customerPhone`**（同时仍返回 `customerPhoneMasked`），供列表操作栏「眼睛」按需查看与编辑页回填。
 
 #### PRS-05 `POST /api/presale-orders` 新增预售订单
 
@@ -7138,7 +7561,398 @@ CustomerPurchaseHistoryVO {
 
 ---
 
-## 20. 变更记录
+## 20. 优惠券接口（优惠管理）
+
+> 页面：**菜单 → 优惠管理 → 创建优惠券**（`/promo/coupon/create`，左侧分节表单 + 右侧发放摘要吸顶）、**优惠券列表**（`/promo/coupon/list`，6 张统计卡 + 筛选 + 表格 + 核销弹窗 + 详情抽屉；创建成功后带 `?couponId=` 跳到列表只看本批券）。
+> 落库两张表：`promo_coupon`（券规则 / 模板，一次创建一条）、`promo_coupon_issue`（发到客户手上的券，每人每张一条、唯一券码）。
+> 业务口径：创建券时一次完成「建规则 + 发券」；已发出的券把规则与客户资料全部拍成快照，之后修改规则不影响手上的券。
+
+### 20.0 通用约定
+
+| 项 | 约定 |
+|---|---|
+| 券类型 `type` | `FULL_REDUCTION` 满减券：`thresholdAmount`（门槛，0 = 无门槛）+ `reduceAmount`（满减金额，必须 > 0；门槛 > 0 时必须小于门槛）；`DISCOUNT` 折扣券：`discountRate`（0 < 折扣率 < 1，如 9.5 折传 `0.9500`）+ `maxDiscount`（最高优惠封顶，必须 > 0）。与券类型无关的字段置空落库 |
+| 规则文案 `ruleText` | 后端按规则拼好快照：满减券「满100减20」/ 无门槛「无门槛减10」；折扣券「9.5折，最高优惠30元」，有门槛时「满200元可用，9.5折，最高优惠30元」。列表与详情直接展示 `ruleText` |
+| 有效期 `validityType` | `FIXED` 固定时间：必填 `validStart` / `validEnd`，`validEnd` 必须晚于 `validStart` 且晚于当前时间，整批券共用同一对起止时间；`DAYS` 发放后 N 天有效：必填 `validDays`（1~3650），发放时换算成每张券自己的 `validStart = 发放时刻`、`validEnd = 发放时刻 + N 天` |
+| 发放对象 `targetType` | `USER` 指定客户：传 `customerIds`（去重保序，为空 `1003`；客户须存在且处于「维护中」`status = 1`，否则 `1003`）；`GROUP` 客群：传 `groupCode`（6 个预设客群，见下表），按大客户档案与有效销售订单实时圈定，客群为空 `1003` |
+| 每人张数 / 单次上限 | `perUserCount` 1~99；单次发放总数 = 客户数 × 每人张数，**上限 500 张**，超出返回 `1003`「单次发放数量不能超过 500 张（本次 N 张）…」 |
+| 发放 | `CPN-03` 在**一个事务**内完成：先插入券规则 `promo_coupon`，再按客户 × 张数逐张插入 `promo_coupon_issue`（每张一行、唯一券码；券名 / 类型 / 规则文案 / 门槛 / 减免 / 折扣率 / 封顶 / 客户 id / 姓名 / 电话 / 备注全部快照）；返回本次批次号、覆盖客户数与发放张数；任一步失败整批回滚 |
+| 券码 / 批次号 | 券码 `CP + yyyyMMdd + 至少 6 位流水`（流水取券记录自增 id，`%06d`）；批次号 `GB + yyyyMMddHHmmss + 4 位随机`（同一次发放共用一个批次号，可按批次号追溯） |
+| 状态 `status` | 库里只存 `U` 未使用 / `D` 已核销 / `V` 已作废；**「已过期」不落库**，出参 / 列表筛选 / 统计统一按 `status = 'U' 且 valid_end < NOW()` 实时推导为 `E` 已过期（不依赖定时任务） |
+| 核销计算 | 优惠金额一律由**后端**按券快照规则计算（不信任前端）：满减券 = `reduceAmount`；折扣券 = `orderAmount × (1 − discountRate)` 四舍五入到分，再受 `maxDiscount` 封顶；最后限制 `0 ≤ 优惠 ≤ orderAmount` |
+| 核销校验 | 依次校验：已核销（`1000`）→ 已作废（`1000`）→ 未到生效时间（`1000`「优惠券尚未到生效时间，不能核销」）→ 已过期（`1000`）→ 订单金额 < 门槛（`1000`「订单金额未达到使用门槛（满X元可用），不能核销」）。写库带 `status = 'U'` 条件，并发 / 重复点击只会有一次成功，其余返回 `1000`「优惠券状态已变化（可能已被核销或作废），请刷新后重试」 |
+| 作废 | 仅主管级及以上；只能作废**未使用且未过期**的券（已核销 / 已作废 / 已过期分别返回 `1000`）；记录 `voidTime / voidBy / voidReason`（原因选填），作废为终态、不可恢复 |
+| 发放方式 `sourceType` | `USER` 指定客户 / `GROUP` 客群；`sourceName` 为展示文案：「指定客户」/「客群：近30天成交客户」 |
+| 客户电话脱敏 | `customer_phone` 明文落库（发券时快照）；列表 `CPN-04` 不下发明文，`customerPhone` 恒为 `null`（不序列化）、只给 `customerPhoneMasked`（保留前 3 后 4，如 `138****8001`）；详情 `CPN-06` 返回完整 `customerPhone`。`keyword` 仍可按完整电话搜索（出参脱敏） |
+| 权限 | 查询（`CPN-01` / `CPN-02` / `CPN-04`~`CPN-06`）对所有登录用户开放；**创建并发放**（`CPN-03`）与**作废**（`CPN-08`）限主管级及以上（否则 `403`「只有主管级及以上可以创建并发放优惠券」/「只有主管级及以上可以作废优惠券」）；**核销**（`CPN-07`）限销售岗（`SALES_STAFF` / `SALES_MANAGER`）或主管级及以上（否则 `403`「只有销售岗或主管级及以上可以核销优惠券」）。前端菜单「创建优惠券」与 `/promo/coupon/create` 路由守卫同口径 |
+| 出参操作标识 | `CouponIssueVO` 带 `expired` / `notStarted` / `canRedeem` / `canVoid`，由后端按当前登录用户权限与券状态算好：`canRedeem = 可核销角色 && status = U && 当前时间在 [validStart, validEnd] 内`；`canVoid = 主管级及以上 && status = U && 未过期`；前端据此渲染列表操作栏与按钮 |
+| 统计口径 | `CPN-05` 统计全部未删除券，不随列表筛选变化：`unused` = `U` 且未过期、`expired` = `U` 且已过期、`used` = `D`、`voidCount` = `V`、`usedDiscountAmount` = 已核销券 `used_discount_amount` 合计（与列表筛选同口径） |
+
+**预设客群（`groupCode`，`CPN-01`）**
+
+| code | 名称 | 圈定口径 |
+|---|---|---|
+| `ALL` | 全部维护中客户 | 大客户档案 `status = 1`（维护中） |
+| `NO_ORDER` | 未成交客户 | 已建档但无有效成交（无订单或订单全部为已取消 `X` / 已驳回 `R`） |
+| `HAS_ORDER` | 有成交客户 | 有过有效成交（排除 `X` / `R` 订单）的维护中客户 |
+| `RECENT_30` | 近30天成交客户 | 近 30 天内有有效成交的维护中客户 |
+| `DORMANT` | 沉睡客户 | 有过成交但近 90 天没有新成交的维护中客户 |
+| `BIRTHDAY` | 本月生日客户 | 本月过生日的维护中客户 |
+
+**枚举**
+
+| 枚举 | 取值 |
+|---|---|
+| 券类型 `couponType` | `FULL_REDUCTION` 满减券 / `DISCOUNT` 折扣券 |
+| 有效期类型 `validityType` | `FIXED` 固定时间 / `DAYS` 发放后 N 天有效 |
+| 发放方式 `sourceType` | `USER` 指定客户 / `GROUP` 客群 |
+| 展示状态 `status` | `U` 未使用 / `D` 已核销 / `E` 已过期 / `V` 已作废 |
+
+### 20.1 `CouponIssueVO`（已发放优惠券）
+
+`CPN-04`（列表）与 `CPN-06`（详情）共用；列表不下发明文 `customerPhone`（只给 `customerPhoneMasked`），详情返回完整 `customerPhone`。
+
+```json
+{
+  "id": 101,
+  "couponId": 12,
+  "couponCode": "CP20261226000101",
+  "couponName": "周年庆满100减20",
+  "couponType": "FULL_REDUCTION",
+  "couponTypeText": "满减券",
+  "ruleText": "满100减20",
+  "thresholdAmount": 100.00,
+  "reduceAmount": 20.00,
+  "discountRate": null,
+  "maxDiscount": null,
+  "customerId": 1,
+  "customerName": "江砚",
+  "customerPhone": null,
+  "customerPhoneMasked": "135****5005",
+  "sourceType": "USER",
+  "sourceTypeText": "指定客户",
+  "sourceCode": null,
+  "sourceName": "指定客户",
+  "batchNo": "GB20261226101530A1B2",
+  "validStart": "2026-12-26T00:00:00",
+  "validEnd": "2027-01-31T23:59:59",
+  "issuedTime": "2026-12-26T10:15:30",
+  "issuedBy": "张主管",
+  "remark": "周年庆专享，不与其他优惠同享",
+  "status": "U",
+  "statusText": "未使用",
+  "expired": false,
+  "notStarted": false,
+  "canRedeem": true,
+  "canVoid": true,
+  "usedTime": null,
+  "usedBy": null,
+  "usedOrderNo": null,
+  "usedOrderAmount": null,
+  "usedDiscountAmount": null,
+  "usedRemark": null,
+  "voidTime": null,
+  "voidBy": null,
+  "voidReason": null
+}
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | Long | 券记录 id（`promo_coupon_issue.id`），核销 / 作废 / 详情接口的路径参数 |
+| `couponId` | Long | 所属券规则 id（`promo_coupon.id`），列表可按它筛选同批发放的券 |
+| `couponCode` | String | 券码：`CP + yyyyMMdd + 至少 6 位流水` |
+| `couponName` | String | 券名称快照 |
+| `couponType` / `couponTypeText` | String | 券类型编码 / 中文名（满减券 / 折扣券） |
+| `ruleText` | String | 规则文案快照，如「满100减20」「9.5折，最高优惠30元」 |
+| `thresholdAmount` | BigDecimal | 使用门槛（元）；0 表示无门槛 |
+| `reduceAmount` | BigDecimal | 满减金额（元）；满减券有值，折扣券为 `null` |
+| `discountRate` | BigDecimal | 折扣率（0~1，如 `0.9500` = 9.5 折）；折扣券有值，满减券为 `null` |
+| `maxDiscount` | BigDecimal | 最高优惠金额（元）；折扣券有值 |
+| `customerId` / `customerName` | Long / String | 大客户 id / 姓名快照 |
+| `customerPhone` | String | 客户手机号，**仅 `CPN-06` 详情返回**；`CPN-04` 列表恒为 `null` 不序列化 |
+| `customerPhoneMasked` | String | 客户手机号掩码（保留前 3 后 4），列表与详情都返回 |
+| `sourceType` / `sourceTypeText` | String | 发放方式编码 / 中文名（指定客户 / 客群） |
+| `sourceCode` | String | 客群编码（`GROUP` 时有值，如 `RECENT_30`） |
+| `sourceName` | String | 发放来源文案，如「指定客户」「客群：近30天成交客户」 |
+| `batchNo` | String | 发放批次号：`GB + yyyyMMddHHmmss + 4 位随机` |
+| `validStart` / `validEnd` | LocalDateTime | 有效期起 / 止 |
+| `issuedTime` / `issuedBy` | LocalDateTime / String | 发放时间 / 发放人姓名 |
+| `remark` | String | 券备注 / 使用说明快照 |
+| `status` / `statusText` | String | **展示状态**（实时推导）：`U` 未使用 / `D` 已核销 / `E` 已过期 / `V` 已作废 及其中文名 |
+| `expired` | Boolean | 是否已过期（`status = E`） |
+| `notStarted` | Boolean | 是否尚未到生效时间（`status = U` 且当前时间 < `validStart`） |
+| `canRedeem` | Boolean | 当前登录用户能否核销：可核销角色 + 未使用 + 当前时间在有效期内（见 §20.0） |
+| `canVoid` | Boolean | 当前登录用户能否作废：主管级及以上 + 未使用 + 未过期 |
+| `usedTime` / `usedBy` | LocalDateTime / String | 核销时间 / 核销人姓名 |
+| `usedOrderNo` | String | 核销关联订单号（选填） |
+| `usedOrderAmount` | BigDecimal | 核销时订单金额（元） |
+| `usedDiscountAmount` | BigDecimal | 核销时实际优惠金额（元），后端按规则计算 |
+| `usedRemark` | String | 核销备注 |
+| `voidTime` / `voidBy` / `voidReason` | LocalDateTime / String / String | 作废时间 / 作废人 / 作废原因 |
+
+### 20.2 其它出参
+
+**`CouponIssueSummaryVO`（`CPN-05` 优惠券统计）**
+
+```json
+{
+  "total": 12,
+  "unused": 8,
+  "used": 2,
+  "expired": 1,
+  "voidCount": 1,
+  "usedDiscountAmount": 25.00
+}
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `total` | Long | 发放总张数（未删除） |
+| `unused` | Long | 未使用张数（`U` 且 `valid_end >= NOW()`） |
+| `used` | Long | 已核销张数（`D`） |
+| `expired` | Long | 已过期张数（`U` 且 `valid_end < NOW()`） |
+| `voidCount` | Long | 已作废张数（`V`） |
+| `usedDiscountAmount` | BigDecimal | 累计核销优惠金额（已核销券 `used_discount_amount` 之和，保留 2 位） |
+
+**`CouponCreateResultVO`（`CPN-03` 创建并发放结果）**
+
+```json
+{
+  "couponId": 12,
+  "couponName": "周年庆满100减20",
+  "typeText": "满减券",
+  "ruleText": "满100减20",
+  "batchNo": "GB20261226101530A1B2",
+  "customerCount": 1,
+  "issuedCount": 1,
+  "validStart": "2026-12-26T00:00:00",
+  "validEnd": "2027-01-31T23:59:59"
+}
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `couponId` | Long | 券规则 id（`promo_coupon.id`） |
+| `couponName` / `typeText` / `ruleText` | String | 券名称 / 券类型中文名 / 规则文案 |
+| `batchNo` | String | 本批发放批次号 |
+| `customerCount` | Integer | 本次覆盖客户数（去重后的客户人数） |
+| `issuedCount` | Integer | 本次发放张数（客户数 × 每人张数） |
+| `validStart` / `validEnd` | LocalDateTime | 本批券有效期起 / 止（`DAYS` 为发放时刻与发放时刻 + N 天） |
+
+**`CouponRedeemResultVO`（`CPN-07` 核销结果）**
+
+```json
+{
+  "couponCode": "CP20261226000101",
+  "couponName": "周年庆满100减20",
+  "ruleText": "满100减20",
+  "orderNo": "SO202612260001",
+  "orderAmount": 168.00,
+  "discountAmount": 20.00,
+  "usedTime": "2026-12-26T11:20:00"
+}
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `couponCode` / `couponName` / `ruleText` | String | 券码 / 券名称 / 规则文案 |
+| `orderNo` | String | 关联订单号（请求未填为 `null`） |
+| `orderAmount` | BigDecimal | 订单金额（元） |
+| `discountAmount` | BigDecimal | 本次实际优惠金额（元），后端计算 |
+| `usedTime` | LocalDateTime | 核销时间 |
+
+**`CustomerGroupVO`（`CPN-01` 预设客群）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `code` | String | 客群编码：`ALL` / `NO_ORDER` / `HAS_ORDER` / `RECENT_30` / `DORMANT` / `BIRTHDAY` |
+| `name` | String | 客群名称 |
+| `description` | String | 圈定口径说明 |
+| `customerCount` | Long | 当前命中客户数（实时计算） |
+| `sampleNames` | List\<String\> | 示例客户姓名（最多 5 个，供发放前预览） |
+
+### 20.3 `CouponCreateRequest`（`CPN-03` 创建并发放入参）
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `name` | String | 是 | 券名称，≤ 80 字符 |
+| `type` | String | 是 | 券类型：`FULL_REDUCTION` / `DISCOUNT` |
+| `thresholdAmount` | BigDecimal | 是 | 使用门槛（元），≥ 0，最多 8 位整数 2 位小数；0 = 无门槛 |
+| `reduceAmount` | BigDecimal | 满减券必填 | 满减金额（元），> 0，最多 8 位整数 2 位小数；门槛 > 0 时必须小于门槛 |
+| `discountRate` | BigDecimal | 折扣券必填 | 折扣率，`0.01`~`0.99`（9.5 折传 `0.9500`），最多 4 位小数 |
+| `maxDiscount` | BigDecimal | 折扣券必填 | 最高优惠金额（元），> 0，最多 8 位整数 2 位小数（优惠封顶） |
+| `validityType` | String | 是 | 有效期类型：`FIXED` / `DAYS` |
+| `validStart` | LocalDateTime | `FIXED` 必填 | 固定有效期开始时间 |
+| `validEnd` | LocalDateTime | `FIXED` 必填 | 固定有效期结束时间，必须晚于开始时间与当前时间 |
+| `validDays` | Integer | `DAYS` 必填 | 发放后有效天数，1~3650 |
+| `remark` | String | 否 | 备注 / 使用说明，≤ 255 字符 |
+| `targetType` | String | 是 | 发放对象方式：`USER` 指定客户 / `GROUP` 客群 |
+| `customerIds` | List\<Long\> | `USER` 必填 | 指定客户的大客户 id 列表（去重保序；全部客户须存在且为维护中） |
+| `groupCode` | String | `GROUP` 必填 | 预设客群编码，≤ 30 字符 |
+| `perUserCount` | Integer | 是 | 每位客户发放张数，1~99 |
+
+### 20.4 `CouponIssueQuery`（`CPN-04` 查询入参）
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `page` | long | 否 | 页码，从 1 开始，默认 1 |
+| `size` | long | 否 | 每页条数，1~100，默认 10 |
+| `keyword` | String | 否 | 关键字，模糊匹配券码 / 券名称 / 客户姓名 / 客户手机号 / 核销订单号 |
+| `type` | String | 否 | 券类型：`FULL_REDUCTION` / `DISCOUNT`，留空查全部 |
+| `status` | String | 否 | 展示状态：`U` / `D` / `E` / `V`，留空查全部（与出参 `status` 同口径，过期实时推导） |
+| `sourceType` | String | 否 | 发放方式：`USER` / `GROUP`，留空查全部 |
+| `couponId` | Long | 否 | 按券规则 id 过滤（创建成功后跳转列表把 `?couponId=` 带过来，只看本批） |
+
+### 20.5 核销 / 作废入参
+
+**`CouponRedeemRequest`（`CPN-07` 入参）**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `orderNo` | String | 否 | 关联订单号，≤ 64 字符 |
+| `orderAmount` | BigDecimal | 是 | 订单金额（元），> 0，最多 8 位整数 2 位小数；用于校验门槛并作为折扣券计算基数 |
+| `remark` | String | 否 | 核销备注，≤ 255 字符 |
+
+**`CouponVoidRequest`（`CPN-08` 入参，请求体可省略）**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `reason` | String | 否 | 作废原因，≤ 255 字符 |
+
+### 20.6 接口详情
+
+#### CPN-01 `GET /api/promo/customer-groups` 预设客群列表
+
+- 权限：登录用户。
+- 入参：无。
+- 出参：`List<CustomerGroupVO>`，固定返回 6 个客群（顺序：`ALL` / `NO_ORDER` / `HAS_ORDER` / `RECENT_30` / `DORMANT` / `BIRTHDAY`），`customerCount` 与 `sampleNames` 每次实时计算。
+- 示例：
+
+```json
+[
+  {
+    "code": "ALL",
+    "name": "全部维护中客户",
+    "description": "所有状态为「维护中」的大客户档案",
+    "customerCount": 6,
+    "sampleNames": ["江砚", "苏晚棠", "温以宁", "沈知意", "谢云舟"]
+  },
+  {
+    "code": "BIRTHDAY",
+    "name": "本月生日客户",
+    "description": "本月过生日的维护中客户（适合发生日礼券）",
+    "customerCount": 1,
+    "sampleNames": ["温以宁"]
+  }
+]
+```
+
+#### CPN-02 `GET /api/promo/coupons/dicts` 优惠券字典
+
+- 权限：登录用户。
+- 入参：无。
+- 出参：`Map`，固定四个键：
+
+```json
+{
+  "types": { "FULL_REDUCTION": "满减券", "DISCOUNT": "折扣券" },
+  "validityTypes": { "FIXED": "固定时间", "DAYS": "发放后 N 天有效" },
+  "statuses": { "U": "未使用", "D": "已核销", "E": "已过期", "V": "已作废" },
+  "sourceTypes": { "USER": "指定客户", "GROUP": "客群" }
+}
+```
+
+#### CPN-03 `POST /api/promo/coupons` 创建优惠券并发放
+
+- 权限：主管级及以上（否则 `403`「只有主管级及以上可以创建并发放优惠券」）。
+- 入参：`CouponCreateRequest`（§20.3）。
+- 出参：`CouponCreateResultVO`（§20.2）。
+- 说明：一个事务内「建券规则 + 逐张发券」，失败整批回滚；成功提示语为「创建成功，已发放 N 张优惠券」（`N = issuedCount`）。
+- 校验与错误码：
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有主管级及以上可以创建并发放优惠券 | 无写权限角色调用 |
+| 1003 | 券类型只能是满减券（FULL_REDUCTION）或折扣券（DISCOUNT） | `type` 非法 |
+| 1003 | 有效期类型只能是固定时间（FIXED）或发放后 N 天有效（DAYS） | `validityType` 非法 |
+| 1003 | 发放对象方式只能是 指定客户（USER）或 客群（GROUP） | `targetType` 非法 |
+| 1003 | 满减券请填写大于 0 的满减金额 | 满减券未填 / 填 0 `reduceAmount` |
+| 1003 | 满减金额必须小于使用门槛金额 | 门槛 > 0 且 `reduceAmount >= thresholdAmount` |
+| 1003 | 折扣券请填写折扣率（如 9.5 折传 0.95） | 折扣券未填 `discountRate` |
+| 1003 | 折扣率必须在 0~1 之间（如 9.5 折传 0.95） | `discountRate` 不在 (0, 1) |
+| 1003 | 折扣券请填写大于 0 的最高优惠金额 | 折扣券未填 / 填 0 `maxDiscount` |
+| 1003 | 固定有效期请填写开始时间与结束时间 | `FIXED` 缺少 `validStart` / `validEnd` |
+| 1003 | 有效期结束时间必须晚于开始时间 | `validEnd <= validStart` |
+| 1003 | 有效期结束时间必须晚于当前时间 | `validEnd <= 当前时间` |
+| 1003 | 发放后有效天数必须在 1~3650 之间 | `DAYS` 的 `validDays` 越界 |
+| 1003 | 每人发放张数必须在 1~99 之间 | `perUserCount` 越界 |
+| 1003 | 请选择要发放的客户 | `USER` 但 `customerIds` 为空 |
+| 1003 | 所选客户中有不存在或已停止维护的客户，请刷新后重试 | 客户不存在或 `status != 1` |
+| 1003 | 客群不存在或已下线 | `groupCode` 非法 |
+| 1003 | 该客群当前没有可发放的客户 | 客群命中 0 人 |
+| 1003 | 单次发放数量不能超过 500 张（本次 N 张），请缩小发放范围或减少每人张数 | 客户数 × 每人张数 > 500 |
+
+#### CPN-04 `GET /api/promo/coupons/page` 分页查询优惠券
+
+- 权限：登录用户。
+- 入参：`CouponIssueQuery`（§20.4），query string 绑定。
+- 出参：`PageResult<CouponIssueVO>`。
+- 说明：按发放时间倒序、再按 id 倒序；**列表脱敏**：`customerPhone` 不下发（恒为 `null`），只给 `customerPhoneMasked`；`keyword` 仍可按完整电话搜索，出参脱敏。`status` 用展示状态筛选：`U` = 未使用且未过期、`E` = 未使用且已过期、`D` = 已核销、`V` = 已作废；非法值查不到数据。
+
+#### CPN-05 `GET /api/promo/coupons/summary` 优惠券统计
+
+- 权限：登录用户。
+- 入参：无。
+- 出参：`CouponIssueSummaryVO`（§20.2）。
+- 说明：统计全部未删除券，不随列表筛选条件变化；未使用与已过期按 `status = 'U'` + `valid_end` 与当前时间拆分，与列表筛选同口径。
+
+#### CPN-06 `GET /api/promo/coupons/{id}` 优惠券详情
+
+- 权限：登录用户。
+- 入参：路径 `id`。
+- 出参：`CouponIssueVO`（§20.1）。
+- 说明：返回完整 `customerPhone` 与全部发放 / 核销 / 作废信息；`id` 不存在或已删除返回 `1001`「优惠券不存在或已删除」。
+
+#### CPN-07 `PUT /api/promo/coupons/{id}/redeem` 核销优惠券
+
+- 权限：销售岗（`SALES_STAFF` / `SALES_MANAGER`）或主管级及以上（否则 `403`「只有销售岗或主管级及以上可以核销优惠券」）。
+- 入参：路径 `id` + `CouponRedeemRequest`（§20.5）。
+- 出参：`CouponRedeemResultVO`（§20.2）；成功提示语为「核销成功，本次优惠 ¥X.XX」。
+- 说明：按快照规则计优惠金额并落库（`status → D`，写 `used_time / used_by / used_order_no / used_order_amount / used_discount_amount / used_remark`）；更新带 `status = 'U'` 条件防并发重复核销。
+- 错误码：
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有销售岗或主管级及以上可以核销优惠券 | 无核销权限角色调用 |
+| 1001 | 优惠券不存在或已删除 | `id` 无效 |
+| 1000 | 优惠券已核销，不能重复核销 | `status = D` |
+| 1000 | 优惠券已作废，不能核销 | `status = V` |
+| 1000 | 优惠券尚未到生效时间，不能核销 | 当前时间 < `valid_start` |
+| 1000 | 优惠券已过期，不能核销 | 当前时间 > `valid_end` |
+| 1000 | 订单金额未达到使用门槛（满X元可用），不能核销 | `orderAmount < threshold_amount`（X 为门槛，去掉多余的 0，如「满100元可用」） |
+| 1000 | 优惠券状态已变化（可能已被核销或作废），请刷新后重试 | 并发 / 重复提交时条件更新影响 0 行 |
+
+#### CPN-08 `PUT /api/promo/coupons/{id}/void` 作废优惠券
+
+- 权限：主管级及以上（否则 `403`「只有主管级及以上可以作废优惠券」）。
+- 入参：路径 `id` + `CouponVoidRequest`（§20.5，请求体可省略）。
+- 出参：无；成功提示语为「优惠券已作废」。
+- 说明：仅未使用且未过期的券可作废（`status → V`，写 `void_time / void_by / void_reason`）；作废为终态、不可恢复；更新带 `status = 'U'` 条件防并发。
+- 错误码：
+
+| code | message | 场景 |
+|---|---|---|
+| 403 | 只有主管级及以上可以作废优惠券 | 无作废权限角色调用 |
+| 1001 | 优惠券不存在或已删除 | `id` 无效 |
+| 1000 | 优惠券已核销，不能作废 | `status = D` |
+| 1000 | 优惠券已作废，无需重复操作 | `status = V` |
+| 1000 | 优惠券已过期，不能作废 | 当前时间 > `valid_end` |
+| 1000 | 优惠券状态已变化（可能已被核销或作废），请刷新后重试 | 并发 / 重复提交时条件更新影响 0 行 |
+
+---
+
+## 21. 变更记录
 
 | 版本 | 日期 | 变更类型 | 涉及接口 | 内容 |
 |---|---|---|---|---|
@@ -7186,6 +8000,15 @@ CustomerPurchaseHistoryVO {
 | v2.28 | 2026-12-20 | 变更（仅前端命名） | ——（仅页面命名，接口不变） | **订单管理菜单下的独立录单页「新增订单」更名为「创建常规销售订单」**：左侧菜单项、路由 `meta.title`（浏览器标签 / 标签页 / 面包屑「订单管理 / 创建常规销售订单」）、页面标题、无权限提示「没有创建常规销售订单的权限」与保存成功提示「创建常规销售订单成功」同步更新；路由 `/order/create` 与接口 `ORD-05 POST /api/orders`（接口名仍为「新增订单」）不变；「所有订单」页内原有的「新增订单」弹窗与按钮保留原名。不新增接口，接口总数仍 198 |
 | v2.29 | 2026-12-20 | 新增 | AUC-01~AUC-08 / PRS-01~PRS-08 / §2 / §18 / §19 | **订单管理新增「拍卖订单」与「预售订单」两套单据**：①**拍卖订单**（`auction_order`）记录直播间一口价拍卖 —— 拍品多为二手（`secondHand` + 成色 `MISB / OPENED / DISPLAYED / DAMAGED`，全新强制清空成色），也可全新；一件一单不设明细，`totalAmount = price × quantity` 由后端重算；**只记交易、不扣库存**；复用销售订单状态机 `P 待发货 → S 已发货 → D 已完成`、`P / S` 可取消，仅 `P` 可编辑、`P / X` 可删除；单号 `AU + yyyyMMdd + 4 位`；②**预售订单**（`presale_order`）记录新货预售：`unitPrice × quantity = totalAmount`，客户先付定金 `depositAmount`（>0 且 < 总额）货到后补尾款 `balanceAmount = totalAmount − depositAmount`，全部后端重算；**交期不定、不设时效** —— 无到期 / 失效字段、无定时任务与自动取消逻辑，`arrivalNote` 仅自由文本；状态 `P 待付定金 → A 已付定金 → B 待付尾款 → D 已完成`、`P / A / B` 可取消、`P / X` 可删除；单号 `PS + yyyyMMdd + 4 位`；③两者单号取号均含已删除记录、手填未删除内唯一；新建只强制拍品 / 商品 + 客户姓名（或关联大客户），发货仓库缺省取首个使用中正常仓，收货地址沿用省市区三段 + 门牌号后端拼接；④权限：查询对所有登录用户开放，写操作限销售岗或主管级及以上（`403`），前端菜单「新增拍卖订单」「新增预售订单」与 `/order/auction/create`、`/order/presale/create` 路由守卫同口径，列表操作按钮按 `canEdit / canCancel / canDelete / nextStatus` 渲染；⑤新增 4 个前端页面（拍卖订单列表 `/order/auction/list`、新增拍卖订单 `/order/auction/create`、预售订单列表 `/order/presale/list`、新增预售订单 `/order/presale/create`，新增页 `?id=` 进入编辑），列表含 KPI / 资金概览、筛选、状态流转与详情抽屉；⑥新增 `AuctionOrderDataInitializer`（`@Order(85)`，表空写 4 条拍卖演示单）与 `PresaleOrderDataInitializer`（`@Order(86)`，表空写 5 条预售演示单），开关 `app.init-auction-order.enabled` / `app.init-presale-order.enabled`（dev / test 开、prod 关）。接口总数 198 → 214 |
 | v2.30 | 2026-12-22 | 变更 | CUS-01 / CUS-05 / §10.12 / §10.15 | **大客户目录列表隐私口径调整（手机号打码 + 生日只显示年代）**：①`KeyCustomerVO` 新增 `phoneMasked`（打码手机号，保留前 3 后 4，如 `138****8001`；带空格 / `-` / `+86` 前缀先规整再打码）与 `generationText`（年代称呼，按出生年份每 5 年一档：`85后` / `90后` / `95后` / `00后` / `05后` …）；②`CUS-01` 分页查询**不下发明文手机号、完整生日与具体年龄**（`phone / birthday / age` 字段不回传），只返回 `phoneMasked`、`birthdayText`（MM-dd）与 `generationText`；`CUS-05` 详情继续返回完整 `phone`、完整 `birthday` 与 `age`，供「查看」弹窗与编辑回填；③前端大客户目录操作栏新增「查看」按钮与详情弹窗（完整手机号、完整生日、年代、具体年龄、下次生日、地址、成交、备注、建档 / 最近成交时间），列表生日列只显示月日 + 年代（不显示具体岁数），编辑改为先调详情接口回填完整手机号与生日；`CUS-04` 录单下拉仍返回完整手机号（自动带出客户电话），不变；不新增接口，接口总数仍 214 |
+| v2.31 | 2026-12-23 | 变更 | AUC-01 / AUC-03~AUC-06 / §18.0~§18.5 | **拍卖订单列表与建单优化（展示图片 + 产品状态多选 + 买家电话打码）**：①`auction_order` 新增 `image_url varchar(500)`（可空，展示图片，复用 `PRO-07 /api/product/upload` 上传，返回 `/uploads/products/...`）与 `product_status varchar(120)`（逗号分隔多选），删除旧单选列 `item_condition`（存量值已迁入 `product_status`；`db/schema.sql` 已改建表段并补 v2.31 增量说明，**老库需执行一次 ALTER + UPDATE + DROP**）；②`AuctionOrderSaveRequest` 删除 `itemCondition`，新增 `imageUrl`（≤500）与 `productStatuses: List<String>`（≤10 项，合法编码 `MISB / OPENED / DISPLAYED / DAMAGED`，非法 `1003`「产品状态不存在：xxx」；二手与全新均可选、可留空，后端 `LinkedHashSet` 去重保序后 `,` 拼接，全空存 `NULL`）—— 不再「全新强制清空」；③`AuctionOrderVO` 新增 `imageUrl`、`productStatuses`（List）、`productStatusTexts`（List，中文名）、`customerPhoneMasked`，删除 `itemCondition / itemConditionText`；④**买家电话脱敏**：公共 `PrivacyUtil.maskPhone`（`KeyCustomerConverter` 同步委托），`AUC-01` 列表 `customerPhone` 恒为 `null` 不序列化、只下发 `customerPhoneMasked`（保留前 3 后 4，如 `138****8001`；`keyword` 仍可搜完整电话），`AUC-04` 详情继续返回完整 `customerPhone` 供前端点「眼睛」查看与编辑回填；⑤`AUC-03` 字典键不变（`conditions` 现为产品状态多选字典，前端多选下拉取用）；⑥前端：拍卖订单列表「拍卖单号」后新增「展示图片」列（缩略图可放大、无图占位），原拍品列里的二手 / 全新与成色拆出独立「产品状态」列多选标签展示，买家列手机号默认打码、点眼睛调详情显示完整号码（再点 / 刷新 / 翻页恢复打码），详情抽屉同步；新增 / 编辑页新增展示图片上传（选关联商品自动带出首图，可更换 / 移除）与产品状态多选下拉，编辑回填与清空同步；⑦`AuctionOrderDataInitializer` 演示数据改为多选状态并给首条带商品图（仅空表首启生效）。不新增接口，接口总数仍 214 |
+| v2.32 | 2026-12-24 | 变更 | REC-01 / REC-04~REC-06 / §15.0~§15.5 | **二手商品回收列表优化（改名 + 展示图片 + 客户电话打码）**：①菜单 / 路由标题 / 页标题改名为「二手商品回收列表」（路由 `/recycle/list` 不变）；②`recycle_order` 新增 `image_url varchar(500)`（可空，展示图，复用 `PRO-07 /api/product/upload`；`db/schema.sql` 已同步并补 v2.32 增量说明，老库需执行一次 ALTER）；③`RecycleOrderSaveRequest` 新增 `imageUrl`（≤500）；`RecycleOrderVO` 新增 `imageUrl`、`customerPhoneMasked`，`customerPhone` 仅 `REC-04` 详情返回、`REC-01` 列表不下发恒为 `null`（只给掩码如 `138****8001`，`keyword` 仍可搜完整电话但出参脱敏）；④`REC-05/06` 支持 `imageUrl` 落库与清空；⑤前端列表「回收单号」后新增「展示图片」列（缩略图可放大、无图占位），客户手机号默认打码、点小眼睛调详情查看完整号码（再点 / 刷新 / 翻页恢复打码），详情抽屉与新增 / 编辑页同步展示图片上传与回填；⑥接口总数仍 214 |
+| v2.33 | 2026-12-24 | 变更 | STK-01~STK-03 / §9 | **「手办列表」更名为「手办库存列表」**：库存管理菜单项、路由 `meta.title`（面包屑 / 标签页 / 浏览器标题）、工作台「常用入口」快捷跳转与相关文档统一改名，路由 `/stock/figure`、接口路径、字段与业务逻辑均不变；接口总数仍 214 |
+| v2.34 | 2026-12-25 | 变更 | PRS-01 / PRS-04 / §19.0 / §19.1 / §19.5 | **预售订单列表客户手机号打码 + 操作栏眼睛查看完整号码**：①`PresaleOrderVO` 新增 `customerPhoneMasked`（复用公共 `PrivacyUtil.maskPhone`），`customerPhone` 仅 `PRS-04` 详情返回、`PRS-01` 列表不下发恒为 `null`（只给掩码如 `138****8001`；`keyword` 仍可搜完整电话，出参脱敏）；`PresaleOrderConverter.toVO(order, canWrite, exposePhone)` 按场景决定是否下发完整号码；②前端预售列表客户列默认显示打码手机号，操作栏最前新增眼睛按钮：点击调 `PRS-04` 取完整号码显示在客户列、再点隐藏（已展开时高亮），刷新 / 翻页 / 搜索恢复打码；无电话客户按钮置灰；查看详情按钮改用文档图标避免与眼睛混淆；③操作栏加宽至 176 并收紧单元格左右留白、各列宽度（1440 / 1280 均无横向滚动），详情抽屉与编辑页仍展示 / 回填完整电话；④不新增接口、不改表结构，接口总数仍 214 |
+| v2.35 | 2026-12-25 | 变更 | ORD-01 / ORD-04 / §14.0 / §14.1 / §15.0 / §18.0 / §19.0 | **所有订单列表客户手机号打码；拍卖订单 / 二手商品回收列表 / 所有订单把查看电话的眼睛统一移到操作列**：①`SalesOrderVO` 新增 `customerPhoneMasked`（复用公共 `PrivacyUtil.maskPhone`），`customerPhone` 仅 `ORD-04` 详情返回明文、`ORD-01` 列表不下发恒为 `null`（只给掩码如 `138****8001`；`keyword` 仍可搜完整电话，出参脱敏）；`SalesOrderConverter.toVO(order, exposePhone)` 按场景决定是否下发完整号码，`SalesOrderService` 列表传 `false`、详情传 `true`；②前端「所有订单」客户列默认打码，操作列最前新增眼睛按钮：点击调 `ORD-04` 取完整号码显示在客户列、再点隐藏（已展开时高亮），重新查询 / 翻页恢复打码；无电话客户按钮置灰；编辑弹窗改为等详情返回后回填完整电话，避免保存时把原电话冲空；③拍卖订单（v2.31）与二手商品回收列表（v2.32）的手机号眼睛从「买家 / 客户」列移到操作列最前（列内只保留掩码文本），交互与预售一致；三个列表的「查看详情」按钮统一改用文档图标，避免与眼睛按钮混淆；④操作列加宽至 176 并收紧单元格左右留白与各列宽度（1440 / 1280 均无横向滚动）；详情抽屉与编辑页仍展示 / 回填完整电话；⑤不新增接口、不改表结构，接口总数仍 214 |
+| v2.36 | 2026-12-25 | 新增 + 变更 | ORD-01~ORD-08、ORD-10 / PRO-01~PRO-04 / §3.6 / §8 / §14 | **商品新增「建议零售价」；录单带价、可改价，低于零售价走审批**：①`figure_product` 新增 `retail_price decimal(10,2)`（可空，为空不参与低价判定；`FigureProductSaveRequest` 校验 ≥ 0、最多 8 位整数 2 位小数，编辑传 `null` 可清空），`FigureProductVO` / `PRO-01` / `PRO-03` / `PRO-04` 同步增 `retailPrice`，商品列表与新增 / 编辑弹窗可维护；`ProductDataInitializer` 演示商品补零售价；②`sales_order_item` 新增 `retail_price decimal(10,2)` 快照（保存明细时按 `productId` 回查商品档案写入，不信任前端传值），`SalesOrderItemVO` 新增 `retailPrice` / `belowRetail`，判定口径 `retailPrice > 0 && unitPrice < retailPrice`；③**状态机扩展**：`SalesOrderStatus` 新增 `W 待审批` 与 `R 已驳回`；`ORD-05` 新增时任一行低于零售价落 `W`、否则 `P`；`ORD-06` 仅 `P` 可编辑，编辑后出现低价行重新进入 `W` 并清空旧审批留痕；`W` 不可编辑、可取消（`→X`）、可删除；`R` 为终态、可删除；`ORD-07` 通用状态接口不允许 `W→P` / `W→R`（返回 `1000`），`W` 只能取消；`SalesOrderVO` 新增 `approveUserId / approveUserName / approveTime / approveRemark / belowRetail / canApprove`；④**新增 `ORD-10 PUT /api/orders/{id}/approval`**（入参 `SalesOrderApprovalRequest { approved, remark }`）：仅主管级及以上可审批（否则 `403`），仅 `W` 可审批（否则 `1000`），驳回必须填 `remark`（否则 `1003`）；通过 → `P`，驳回 → `R`；写审批人 / 时间 / 意见并追加 `[时间] 审批通过 / 审批驳回：意见` 留痕；⑤`ORD-02` 统计新增 `pendingApproval`（待审批单数），本月订单 / 销售额排除「已取消 + 已驳回」；`ORD-03` 字典补 `W` / `R`；⑥前端：录单（所有订单页新增 / 编辑弹窗 + `/order/create` 独立录单页）选商品自动带出建议零售价作为单价，可直接在单价栏改价，同一商品可多行分别定价；低于零售价时明细区出现红色审批提示，列表标「低于零售价」、待审批单操作列出现「审批通过 / 审批驳回」按钮（驳回必填原因），详情抽屉展示审批信息与建议零售价列；⑦不新增表，接口总数 214 → 215 |
+| v2.37 | 2026-12-26 | 新增 | CPN-01~CPN-08 / §2 / §20 | **新增「优惠管理」模块（优惠券）**：左侧菜单「优惠管理」含「创建优惠券」（`/promo/coupon/create`）与「优惠券列表」（`/promo/coupon/list`）两页，落库新表 `promo_coupon`（券规则 / 模板）与 `promo_coupon_issue`（已发到客户的券）。①券类型两种：满减券（门槛 + 满减金额，门槛 0 = 无门槛，满减必须小于门槛）与折扣券（折扣率 0~1 + 最高优惠封顶）；规则文案由后端拼好快照（如「满100减20」「9.5折，最高优惠30元」）；②有效期两种：`FIXED` 固定起止时间（整批共用）与 `DAYS` 发放后 N 天有效（1~3650 天，发放时换算成每张券自己的起止时间）；③创建即发放（`CPN-03`，主管级及以上，单事务）：发放对象可指定客户（`USER`，客户须存在且维护中）或按 6 个预设客群（`GROUP`：`ALL` 全部维护中 / `NO_ORDER` 未成交 / `HAS_ORDER` 有成交 / `RECENT_30` 近30天成交 / `DORMANT` 沉睡90天 / `BIRTHDAY` 本月生日，按大客户档案 + 有效销售订单实时圈定，`CPN-01` 返回人数与示例客户），每人张数 1~99、单次上限 500 张；每张券一行、唯一券码 `CP + yyyyMMdd + 至少 6 位流水`，批次号 `GB + yyyyMMddHHmmss + 4 位随机`，规则与客户资料全部快照；④状态只落库 `U` 未使用 / `D` 已核销 / `V` 已作废，「已过期 `E`」由 `status='U' 且 valid_end < NOW()` 实时推导（无定时任务），列表筛选与统计同口径；⑤核销 `CPN-07`（销售岗或主管级及以上）：校验已核销 / 已作废 / 未生效 / 已过期 / 订单金额未达门槛；优惠金额由后端按快照计算（满减券 = 满减金额；折扣券 = 订单金额 × (1 − 折扣率) 四舍五入到分后受最高优惠封顶，且不超过订单金额），带 `status='U'` 条件更新防并发；⑥作废 `CPN-08`（主管级及以上）：仅未使用且未过期可作废，记录作废人 / 时间 / 原因（选填），终态不可恢复；⑦列表 `CPN-04`（全员）支持券码 / 券名 / 客户姓名 / 手机号 / 核销订单号关键字与券类型 / 展示状态 / 发放方式 / 券规则 id 筛选，手机号列表脱敏（`customerPhone` 不下发，只给 `customerPhoneMasked`）、详情 `CPN-06` 返回完整号码；出参带 `expired / notStarted / canRedeem / canVoid`；统计 `CPN-05` 返回总数 / 未使用 / 已核销 / 已过期 / 已作废 / 累计核销优惠金额；⑧前端：菜单与路由守卫按权限（创建页仅主管级及以上可见）、列表 6 张 KPI 卡 + 筛选 + 表格 + 核销弹窗（订单额未达门槛即时提示并禁用提交）+ 详情抽屉 + 作废确认（原因选填），≤1366 宽自动隐藏「发放信息」列保证 1440 / 1280 无横向滚动；接口总数 215 → 223 |
+| v2.38 | 2026-12-27 | 新增 + 变更 | TR-05~TR-08 / INB-*（台账口径）/ §1.6 / §2 / §9 / §9.5 / §13.22 | **转储改为审批流：待审核 `W` → 转储中 `A` → 已转储 `C`，新建 / 审核阶段不动库存，物流岗或管理员点「完成转储」才真正搬库并生成台账**：①数据库 `transfer_order` 新增审批 / 完成 7 列（`approve_user_id / approve_user_name / approve_time / approve_remark / complete_user_id / complete_user_name / complete_time`），`status` 默认改 `W`、取值扩为 `W / A / C / R / X`；旧 `C` 记录回填 `complete_time = transfer_time`、`complete_user_name = operator`（`db/schema.sql` 已改建表段并补 v2.38 增量说明，dev / test / prod 三库已执行）；②`TR-05 POST /api/transfer` 改为**新建转储申请**（主管级及以上）：状态固定 `W`，只读校验源库位库存并**预估** `unitCost / amount / totalCost`，不动库存、不写台账，`message` 改「已提交转储申请，等待审核」；③新增 **`TR-07 PUT /api/transfer/{id}/approve` 审核**（主管级及以上，入参 `TransferApproveRequest { approved, remark? }`）：仅 `W` 可审，通过前再次只读校验源库位库存，`approved=true → A`、`false → R`（驳回必须填 `remark`，否则 `1003`），写审核人 / 时间 / 意见，条件更新防并发；④新增 **`TR-08 PUT /api/transfer/{id}/complete` 完成**（限物流岗 `LOGISTICS_STAFF / LOGISTICS_MANAGER` 或管理级 `ADMIN / GM`，否则 `403`）：仅 `A` 可完成，同一事务 `A → C` + 写完成人 / 时间 + 按实际均价重算明细与整单成本 + 扣减源库位 / 增加目标库位 + 往 `inbound_order` 写 `ZZ…-OUT / -IN` 两条只读台账（`inboundType=T`、`transferId` 指向本单、`inboundTime` = 完成时间）；源库位不足整单回滚；⑤`TR-06 cancel` 按阶段区分：`A` 直接作废（不动库存、不写台账）、`C` 双向回滚并台账置 `X`、`W` 须先审核、`R` / `X` 返回 `1000`；⑥`TransferOrderVO` 新增 7 个审批 / 完成出参字段；`TransferSummaryVO` 新增 `pendingCount` / `inTransitCount`，`month*` 改按 `completeTime` 归属本月（旧数据回退 `transferTime`）且只算 `status=C`；⑦`TR-01 status` 与 `TR-04` 字典扩为五值；⑧前端 `Transfer.vue`：新增审核弹窗（通过 / 驳回，驳回必填原因）、「完成转储」确认（物流岗 / 管理级可见）、五态标签与筛选、详情抽屉审核 / 完成信息区块与预估成本说明、按角色展示权限提示；`role.ts` 新增 `canCompleteTransfer`；⑨接口总数 223 → 225；⑩转储保留库存明细的「最近入库时间」：完成时目标库位新建行沿用源库位 `last_inbound_time`（在库时间不消失），`transfer_item` 新增内部字段 `last_inbound_time` 快照用于作废回滚/源行重建时还原（不下发接口） |
+| v2.39 | 2026-12-27 | 新增 + 变更 | LOD-09~LOD-12 / LOD-01~LOD-02 / §1.6 / §2 / §7.2 / §13.27 | **物流单列表改为混合任务列表（销售发货 / 退货确认接收 / 物流单统一管理）**：①数据库 `logistics_order` 新增 `source_type char(1)`（`S` 销售订单 / `T` 转储预留 / 空 = 手工单）、`source_id bigint`、`source_no varchar(40)` 与索引 `idx_source(source_type, source_id)`，`logistics_order_item.product_id` 改为可空；`db/schema.sql` 已补 v2.39 增量说明，dev / test / prod 三库已执行；②新增 **`LOD-09 GET /api/logistics/orders/tasks`** 混合任务分页：`SALE`（销售待发货 `P`）+ `RETURN`（回收 `P/R`）+ `LOGISTICS`（物流单 `C/T/A/X`）三条 `UNION ALL` 在数据库侧分页，统一状态码 `PENDING_SHIP / PENDING_RECEIVE / RECEIVED / C / T / A / X`，来源筛选 `S/R/M`，`canShip / canConfirmReceive` 按当前用户算好，销售行重量按明细 × 商品带盒重量现算、虚拟行手机号只给掩码；③新增 **`LOD-10 GET /api/logistics/orders/tasks/summary`**：`pendingShip / pendingReceive / receivedReturn / created / inTransit / arrived / cancelled / total / monthCreated / monthArrived`；④新增 **`LOD-11 POST /api/logistics/orders/ship`**（物流岗 + 管理级）：销售待发货单一步发货 → 生成物流单（`T` 运输中、`source_type=S`、`source_id / source_no`、明细按销售明细快照、写 `ship_time`）+ 销售单条件更新 `P→S` 写 `ship_time` 并在 `remark` 追加发货留痕，重复发货 / 非待发货 / 并发变化返回 `1000` 并整单回滚；⑤新增 **`LOD-12 POST /api/logistics/orders/returns/{id}/receive`**（物流岗 / 销售岗 / 主管级及以上）：回收单 `P→R` 写 `received_time`，可补录 / 覆盖 `expressCompany / trackingNo`（传 `null` 保持原值、空串清空）；⑥`LogisticsOrderVO` 新增 `sourceType / sourceTypeText / sourceId / sourceNo`，`LogisticsOrderItemVO.productId` 可空；⑦新增结构 `LogisticsTaskVO / LogisticsTaskSummaryVO / LogisticsTaskQuery / LogisticsShipRequest / LogisticsReceiveRequest`；⑧前端 `LogisticsOrderList.vue` 整页改版：5 张统计卡（点击筛选）、来源 / 状态 / 日期筛选、三类行操作（发货物流 / 确认接收 / 确认到达 / 编辑 / 取消 / 删除）与详情抽屉按来源分支、发货物流弹窗（销售单地址 / 收件人 / 运费回填）、确认接收弹窗（补录快递）、编辑弹窗（仅历史已创建单），移除独立「新增物流单」入口；`role.ts` 沿用 `canMaintainLogisticsOrder / canMaintainRecycle`；⑨转储产生物流单暂不实现（当前单仓，`source_type = T` 预留）；⑩接口总数 225 → 229，`LOD-05~08` 保留（页面不再暴露新增入口） |
 
 <!--
 新增变更请追加在表格末尾，并把顶部「文档版本 / 最后更新」同步改掉。

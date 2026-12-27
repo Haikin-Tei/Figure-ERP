@@ -3,6 +3,7 @@ package com.figureerp.module.stock.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.figureerp.common.constant.UserRole;
 import com.figureerp.common.exception.BusinessException;
 import com.figureerp.common.result.PageResult;
 import com.figureerp.common.result.ResultCode;
@@ -13,6 +14,7 @@ import com.figureerp.module.stock.converter.InboundType;
 import com.figureerp.module.stock.converter.StockDirection;
 import com.figureerp.module.stock.converter.TransferConverter;
 import com.figureerp.module.stock.converter.TransferStatus;
+import com.figureerp.module.stock.dto.TransferApproveRequest;
 import com.figureerp.module.stock.dto.TransferItemRequest;
 import com.figureerp.module.stock.dto.TransferQuery;
 import com.figureerp.module.stock.dto.TransferSaveRequest;
@@ -63,12 +65,16 @@ import java.util.stream.Collectors;
  * <p>
  * 业务规则：
  * <ul>
- *   <li>一步生效：保存时就校验源库位库存并改两端库存，没有草稿态；</li>
+ *   <li>审批流（v2.38 起）：新建落 W 待审核，不动库存、不写台账；主管级及以上审核，
+ *       通过 → A 转储中，驳回 → R 已驳回（必须填原因）；</li>
+ *   <li>转储完成：物流岗（物流专员 / 物流主管）或管理级（管理员 / 总经理）操作，
+ *       A → C，此时才校验并扣减源库位、增加目标库位、按实际均价重算成本，
+ *       并往 inbound_order 补「转储出 / 转储入」两条只读记录；</li>
  *   <li>源与目标不能是同一个库位（同仓库 + 同货架），否则等于白转；</li>
- *   <li>成本按源库位加权均价结转，明细上记死这个单价，作废时按同一金额回滚；</li>
- *   <li>作废要求目标库位还有这么多货，被下游出库 / 转走了就先处理下游（避免凭空造库存）；</li>
- *   <li>转储生效时会往 inbound_order 补「转储出 / 转储入」两条只读记录，
- *       让「出入库记录」页一屏看到全部库存变动，这两条不能单独改，作废走本单据。</li>
+ *   <li>成本按源库位加权均价结转，明细上记死这个单价（申请 / 审核阶段为预估），
+ *       作废时按同一金额回滚；</li>
+ *   <li>作废：A 阶段作废不动库存；C 阶段作废要求目标库位还有这么多货，
+ *       被下游出库 / 转走了就先处理下游（避免凭空造库存），并把台账两条一并置为已作废。</li>
  * </ul>
  */
 @Slf4j
@@ -151,17 +157,25 @@ public class TransferService {
                 items, true);
     }
 
-    /** 顶部统计卡：全量单数 + 本月已转储的单数 / 件数 / 成本 */
+    /** 顶部统计卡：全量单数 + 待审核 / 转储中单数 + 本月已转储的单数 / 件数 / 成本 */
     public TransferSummaryVO summary() {
         TransferSummaryVO vo = new TransferSummaryVO();
         vo.setTotalCount(orderMapper.selectCount(Wrappers.<TransferOrder>lambdaQuery()));
+        vo.setPendingCount(orderMapper.selectCount(Wrappers.<TransferOrder>lambdaQuery()
+                .eq(TransferOrder::getStatus, TransferStatus.WAITING_AUDIT)));
+        vo.setInTransitCount(orderMapper.selectCount(Wrappers.<TransferOrder>lambdaQuery()
+                .eq(TransferOrder::getStatus, TransferStatus.IN_TRANSIT)));
 
         LocalDateTime monthStart = LocalDate.now().withDayOfMonth(1).atStartOfDay();
         LocalDateTime nextMonthStart = monthStart.plusMonths(1);
+        // 本月口径按「转储完成时间」归属；旧数据（complete_time 为空）回退看转储时间
         List<TransferOrder> monthly = orderMapper.selectList(Wrappers.<TransferOrder>lambdaQuery()
                 .eq(TransferOrder::getStatus, TransferStatus.CONFIRMED)
-                .ge(TransferOrder::getTransferTime, monthStart)
-                .lt(TransferOrder::getTransferTime, nextMonthStart));
+                .and(w -> w.ge(TransferOrder::getCompleteTime, monthStart)
+                        .lt(TransferOrder::getCompleteTime, nextMonthStart)
+                        .or(x -> x.isNull(TransferOrder::getCompleteTime)
+                                .ge(TransferOrder::getTransferTime, monthStart)
+                                .lt(TransferOrder::getTransferTime, nextMonthStart))));
 
         long quantity = 0L;
         BigDecimal cost = BigDecimal.ZERO;
@@ -179,7 +193,7 @@ public class TransferService {
 
     @Transactional(rollbackFor = Exception.class)
     public Long create(TransferSaveRequest req) {
-        SysUser user = currentUserService.requireManager("转储库存");
+        SysUser user = currentUserService.requireManager("新建转储单");
 
         requireWarehouse(req.getFromWarehouseId(), "源");
         requireWarehouse(req.getToWarehouseId(), "目标");
@@ -203,7 +217,8 @@ public class TransferService {
         order.setFromShelfId(req.getFromShelfId());
         order.setToWarehouseId(req.getToWarehouseId());
         order.setToShelfId(req.getToShelfId());
-        order.setStatus(TransferStatus.CONFIRMED);
+        // 新建只生成申请：库存不动、台账不写，等审核通过后由「转储完成」真正生效
+        order.setStatus(TransferStatus.WAITING_AUDIT);
         order.setTransferTime(req.getTransferTime() == null
                 ? LocalDateTime.now().withNano(0)
                 : req.getTransferTime().withNano(0));
@@ -212,18 +227,14 @@ public class TransferService {
                 : user.getRealName());
         order.setRemark(trimToNull(req.getRemark()));
 
-        // 先搬库存：源库位不够会抛异常，整单（含单据）一起回滚；
-        // 搬运过程中会把源均价回填到明细的 unitCost / amount
-        stockService.applyTransfer(order, items);
+        // 只读校验源库位库存并预估成本（不落库存），审核 / 完成时会再次校验
+        stockService.estimateTransfer(order, items);
         fillTotals(order, items);
 
         orderMapper.insert(order);
         saveItems(order.getId(), items);
 
-        // 往出入库台账补两条只读记录，让「出入库记录」页也能看到这次搬迁
-        writeFlowRecords(order, items);
-
-        log.info("新增转储单: id={} no={} 源={}/{} 目标={}/{} 明细={} 件数={} 成本={}",
+        log.info("新建转储申请: id={} no={} 源={}/{} 目标={}/{} 明细={} 件数={} 预估成本={}",
                 order.getId(), transferNo,
                 order.getFromWarehouseId(), order.getFromShelfId(),
                 order.getToWarehouseId(), order.getToShelfId(),
@@ -231,21 +242,148 @@ public class TransferService {
         return order.getId();
     }
 
-    /** 已转储 → 已作废：库存反向回滚，并同步作废台账里的两条记录 */
+    /**
+     * 转储审核：待审核 → 转储中（通过）/ 已驳回（驳回，终态，必须填原因）。
+     * <p>
+     * 审核权给主管级及以上（{@link UserRole#canManage}）。通过前会再次校验源库位库存是否足够；
+     * 驳回必填原因；通过 / 驳回都记录审核人、时间与意见，状态用带原状态条件的更新防并发重复审核。
+     * 审核阶段库存仍不变动，只有「转储完成」才真正搬库存。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean approve(Long id, TransferApproveRequest req) {
+        SysUser user = currentUserService.requireManager("审核转储单");
+        TransferOrder order = getExisting(id);
+        if (!TransferStatus.WAITING_AUDIT.equals(order.getStatus())) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR,
+                    "转储单当前是「" + TransferStatus.labelOf(order.getStatus()) + "」，不需要审核");
+        }
+        boolean approved = Boolean.TRUE.equals(req.getApproved());
+        String remark = trimToNull(req.getRemark());
+        if (!approved && remark == null) {
+            throw new BusinessException(ResultCode.PARAM_INVALID, "驳回请填写原因");
+        }
+        if (approved) {
+            // 审核这一单现在还能不能转：源库位库存必须仍然足够
+            stockService.estimateTransfer(order, listItems(id));
+        }
+        LocalDateTime now = LocalDateTime.now().withNano(0);
+        String to = approved ? TransferStatus.IN_TRANSIT : TransferStatus.REJECTED;
+        int rows = orderMapper.update(null, Wrappers.<TransferOrder>lambdaUpdate()
+                .eq(TransferOrder::getId, id)
+                .eq(TransferOrder::getStatus, TransferStatus.WAITING_AUDIT)
+                .set(TransferOrder::getStatus, to)
+                .set(TransferOrder::getApproveUserId, user.getId())
+                .set(TransferOrder::getApproveUserName, user.getRealName())
+                .set(TransferOrder::getApproveTime, now)
+                .set(TransferOrder::getApproveRemark, remark));
+        if (rows == 0) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR, "转储单状态已变化，请刷新后重试");
+        }
+        log.info("转储单 {} 审核{}，操作人 {}{}", order.getTransferNo(), approved ? "通过" : "驳回",
+                user.getRealName(), remark == null ? "" : "：" + remark);
+        return approved;
+    }
+
+    /**
+     * 转储完成：转储中 → 已转储，此时才真正搬库存并生成台账。
+     * <p>
+     * 操作权限限物流岗（物流专员 / 物流主管）或管理级（管理员 / 总经理）。
+     * 同一事务内：状态条件更新 A → C、扣减源库位 / 增加目标库位、按实际均价回填明细成本与整单合计、
+     * 往 inbound_order 补两条只读台账（业务时间 = 完成时间）。源库位库存不足会整单回滚，状态退回 A。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void complete(Long id) {
+        SysUser user = currentUserService.require();
+        if (!UserRole.isLogistics(user.getRole()) && !UserRole.isAdmin(user.getRole())) {
+            throw new BusinessException(ResultCode.FORBIDDEN, "只有物流人员或管理员可以完成转储");
+        }
+        TransferOrder order = getExisting(id);
+        if (!TransferStatus.IN_TRANSIT.equals(order.getStatus())) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR,
+                    "只有「转储中」的转储单可以完成转储，当前是「" + TransferStatus.labelOf(order.getStatus()) + "」");
+        }
+        List<TransferItem> items = listItems(id);
+        if (items.isEmpty()) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR, "该转储单没有明细，无法完成转储");
+        }
+
+        LocalDateTime now = LocalDateTime.now().withNano(0);
+        // 先按条件把状态从 A 落到 C，防并发重复完成；后面库存不足抛异常会连同这一步一起回滚
+        int rows = orderMapper.update(null, Wrappers.<TransferOrder>lambdaUpdate()
+                .eq(TransferOrder::getId, id)
+                .eq(TransferOrder::getStatus, TransferStatus.IN_TRANSIT)
+                .set(TransferOrder::getStatus, TransferStatus.CONFIRMED)
+                .set(TransferOrder::getCompleteUserId, user.getId())
+                .set(TransferOrder::getCompleteUserName, user.getRealName())
+                .set(TransferOrder::getCompleteTime, now));
+        if (rows == 0) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR, "转储单状态已变化，请刷新后重试");
+        }
+
+        // 真正搬库存：源库位减、目标库位加；明细回填实际 unitCost / amount
+        stockService.applyTransfer(order, items);
+        fillTotals(order, items);
+        orderMapper.update(null, Wrappers.<TransferOrder>lambdaUpdate()
+                .eq(TransferOrder::getId, id)
+                .set(TransferOrder::getTotalQuantity, order.getTotalQuantity())
+                .set(TransferOrder::getTotalCost, order.getTotalCost()));
+        for (TransferItem item : items) {
+            itemMapper.updateById(item);
+        }
+
+        order.setStatus(TransferStatus.CONFIRMED);
+        order.setCompleteTime(now);
+        order.setCompleteUserId(user.getId());
+        order.setCompleteUserName(user.getRealName());
+        // 台账两条：业务时间对齐实际完成时间
+        writeFlowRecords(order, items, now);
+
+        log.info("转储完成: id={} no={} 操作人={} 件数={} 成本={}",
+                id, order.getTransferNo(), user.getRealName(), order.getTotalQuantity(), order.getTotalCost());
+    }
+
+    /**
+     * 作废转储单：转储中 → 已作废（未动库存，直接作废）；已转储 → 已作废（反向回滚库存并作废台账）。
+     * <p>待审核请走审核驳回；已驳回 / 已作废为终态，重复作废返回 1000。
+     */
     @Transactional(rollbackFor = Exception.class)
     public void cancel(Long id) {
         currentUserService.requireManager("作废转储单");
         TransferOrder existing = getExisting(id);
-        if (TransferStatus.CANCELLED.equals(existing.getStatus())) {
+        String status = existing.getStatus();
+        if (TransferStatus.CANCELLED.equals(status)) {
             throw new BusinessException(ResultCode.BUSINESS_ERROR, "该转储单已经作废，无需重复操作");
         }
+        if (TransferStatus.REJECTED.equals(status)) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR, "该转储单已驳回，无需作废");
+        }
+        if (TransferStatus.WAITING_AUDIT.equals(status)) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR, "待审核的转储单请先审核（通过或驳回），不能直接作废");
+        }
+        if (TransferStatus.IN_TRANSIT.equals(status)) {
+            // 转储中还没搬过库存：直接作废即可，不动库存也没有台账
+            int rows = orderMapper.update(null, Wrappers.<TransferOrder>lambdaUpdate()
+                    .eq(TransferOrder::getId, id)
+                    .eq(TransferOrder::getStatus, TransferStatus.IN_TRANSIT)
+                    .set(TransferOrder::getStatus, TransferStatus.CANCELLED));
+            if (rows == 0) {
+                throw new BusinessException(ResultCode.BUSINESS_ERROR, "转储单状态已变化，请刷新后重试");
+            }
+            log.info("作废转储中转储单（库存未变动）: id={} no={}", id, existing.getTransferNo());
+            return;
+        }
 
+        // 已转储 → 已作废：库存反向回滚，并同步作废台账里的两条记录
         List<TransferItem> items = listItems(id);
         stockService.revertTransfer(existing, items);
 
-        orderMapper.update(null, Wrappers.<TransferOrder>lambdaUpdate()
+        int rows = orderMapper.update(null, Wrappers.<TransferOrder>lambdaUpdate()
                 .eq(TransferOrder::getId, id)
+                .eq(TransferOrder::getStatus, TransferStatus.CONFIRMED)
                 .set(TransferOrder::getStatus, TransferStatus.CANCELLED));
+        if (rows == 0) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR, "转储单状态已变化，请刷新后重试");
+        }
 
         // 台账里的两条记录一起作废（库存已经由 revertTransfer 回滚，这里只改状态）
         inboundOrderMapper.update(null, Wrappers.<InboundOrder>lambdaUpdate()
@@ -265,18 +403,18 @@ public class TransferService {
     /* ================= 内部方法 ================= */
 
     /**
-     * 往 inbound_order 写「转储出 / 转储入」两条记录。
+     * 往 inbound_order 写「转储出 / 转储入」两条记录（转储完成时调用）。
      * <p>
      * 只写台账、不再动库存（库存已由 applyTransfer 改过），
      * 单号用「转储单号 + -OUT / -IN」，转储单号本身唯一，所以派生单号也唯一。
      */
-    private void writeFlowRecords(TransferOrder order, List<TransferItem> items) {
-        createFlowRecord(order, items, StockDirection.OUT, order.getFromWarehouseId(), order.getFromShelfId());
-        createFlowRecord(order, items, StockDirection.IN, order.getToWarehouseId(), order.getToShelfId());
+    private void writeFlowRecords(TransferOrder order, List<TransferItem> items, LocalDateTime flowTime) {
+        createFlowRecord(order, items, StockDirection.OUT, order.getFromWarehouseId(), order.getFromShelfId(), flowTime);
+        createFlowRecord(order, items, StockDirection.IN, order.getToWarehouseId(), order.getToShelfId(), flowTime);
     }
 
     private void createFlowRecord(TransferOrder order, List<TransferItem> items,
-                                  String direction, Long warehouseId, Long shelfId) {
+                                  String direction, Long warehouseId, Long shelfId, LocalDateTime flowTime) {
         InboundOrder flow = new InboundOrder();
         flow.setInboundNo(order.getTransferNo() + (StockDirection.isOut(direction) ? "-OUT" : "-IN"));
         flow.setDirection(direction);
@@ -288,7 +426,7 @@ public class TransferService {
         flow.setStatus(InboundStatus.CONFIRMED);
         flow.setTotalQuantity(order.getTotalQuantity());
         flow.setTotalAmount(order.getTotalCost());
-        flow.setInboundTime(order.getTransferTime());
+        flow.setInboundTime(flowTime);
         flow.setOperator(order.getOperator());
         flow.setTransferId(order.getId());
         flow.setRemark(String.format(FLOW_REMARK, order.getTransferNo()));

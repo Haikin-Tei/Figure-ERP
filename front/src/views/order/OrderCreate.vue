@@ -13,7 +13,8 @@
       </div>
       <p class="page-desc">
         录入手办销售单：填写订单信息、发货地址与收货地址，按明细逐行录入商品。
-        实付 = 商品金额 + 运费 − 优惠，保存后由后端按明细重算；新单状态为「待发货」，之后可在「所有订单」里发货 / 完成 / 取消。
+        选择商品会自动带出「建议零售价」作为单价，也可以直接改价（同一商品可拆成多行、分别定价）；实付 = 商品金额 + 运费 − 优惠，保存后由后端按明细重算。
+        明细单价均不低于建议零售价时新单为「待发货」；任一行低于建议零售价，订单会进入「待审批」，主管审批通过后才转为「待发货」。
       </p>
 
       <!-- 只读角色直接输网址进来时给明确提示（路由守卫已先拦一道，这是兜底） -->
@@ -180,9 +181,13 @@
                   </template>
                 </el-table-column>
 
-                <el-table-column label="单价（元）" width="128">
+                <el-table-column label="单价（元）" width="136">
                   <template #default="{ row }">
                     <el-input-number v-model="row.unitPrice" :min="0" :precision="2" :step="10" :controls="false" style="width: 100%" />
+                    <div v-if="row.retailPrice != null" class="retail-ref" :class="{ low: isRowBelowRetail(row) }">
+                      <span>零售价 ¥{{ Number(row.retailPrice).toFixed(2) }}</span>
+                      <span v-if="isRowBelowRetail(row)" class="low-tag">低于零售价</span>
+                    </div>
                   </template>
                 </el-table-column>
 
@@ -220,6 +225,10 @@
                   <span>实付</span>
                   <b class="sum-pay">{{ money(payPreview) }}</b>
                 </div>
+              </div>
+              <div v-if="needsApproval" class="approval-hint">
+                <el-icon><WarningFilled /></el-icon>
+                <span>订单含低于建议零售价的明细，保存后将进入「待审批」，主管审批通过后才转为「待发货」。</span>
               </div>
             </div>
 
@@ -284,6 +293,10 @@
             <b class="summary-pay">{{ money(payPreview) }}</b>
           </div>
 
+          <div v-if="needsApproval" class="summary-approval">
+            含低于建议零售价的明细：保存后进入「待审批」，主管通过后才转为「待发货」。
+          </div>
+
           <el-button
             type="primary"
             size="large"
@@ -298,7 +311,9 @@
             <el-button :icon="RefreshLeft" :disabled="submitting" @click="handleReset">重置</el-button>
             <el-button :icon="Back" :disabled="submitting" @click="goList">返回列表</el-button>
           </div>
-          <p class="summary-tip">保存成功后自动回到「所有订单」，新订单以「待发货」状态排在列表前面。</p>
+          <p class="summary-tip">
+            保存成功后自动回到「所有订单」：常规订单以「待发货」排在列表前面；含低于零售价明细的订单以「待审批」等待主管通过。
+          </p>
         </aside>
       </div>
     </div>
@@ -309,7 +324,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
-import { Back, Check, CirclePlus, Plus, RefreshLeft } from '@element-plus/icons-vue'
+import { Back, Check, CirclePlus, Plus, RefreshLeft, WarningFilled } from '@element-plus/icons-vue'
 import { createSalesOrderApi, getSalesOrderDictsApi, type SalesOrderSaveParams } from '@/api/order'
 import { getKeyCustomerOptionsApi, type KeyCustomerOption } from '@/api/customer'
 import { pageProductsApi, type FigureProduct } from '@/api/product'
@@ -334,6 +349,8 @@ interface ItemRow {
   productName: string
   productCode: string
   unitPrice: number
+  /** 商品建议零售价快照（用于改价提示与低价审批预览）；无零售价 / 未建档为 null */
+  retailPrice: number | null
   quantity: number
 }
 
@@ -500,7 +517,7 @@ const rules: FormRules = {
 /* ==================== 商品明细 ==================== */
 
 function emptyItem(): ItemRow {
-  return { productId: null, productName: '', productCode: '', unitPrice: 0, quantity: 1 }
+  return { productId: null, productName: '', productCode: '', unitPrice: 0, retailPrice: null, quantity: 1 }
 }
 
 function addItem() {
@@ -518,6 +535,17 @@ function itemSubtotal(row: ItemRow) {
   const qty = Number(row.quantity) || 0
   return Math.round(price * qty * 100) / 100
 }
+
+/** 单行是否低于商品建议零售价（零售价有值且 > 0 才参与比较） */
+function isRowBelowRetail(row: ItemRow) {
+  const retail = row.retailPrice
+  return retail !== null && retail !== undefined && Number(retail) > 0 && Number(row.unitPrice) < Number(retail)
+}
+
+/** 含任一低于建议零售价的已填明细 → 保存后进入待审批（与后端判定口径一致，最终以后端为准） */
+const needsApproval = computed(() =>
+  form.items.some((row) => row.productName.trim().length > 0 && isRowBelowRetail(row))
+)
 
 /** 已填名称的明细（提交与摘要口径一致：空行忽略） */
 const namedItems = computed(() => form.items.filter((row) => row.productName.trim()))
@@ -571,13 +599,26 @@ function optionsForRow(row: ItemRow) {
   return productOptions.value
 }
 
-/** 选中商品后把名称 / SKU 回填到当前行，价格仍由人手填（商品档案不带售价） */
+/**
+ * 选中商品后把名称 / SKU 回填到当前行，并把商品档案的「建议零售价」带出为成交单价。
+ * <p>
+ * 单价仍可直接改（低于零售价会提示并触发审批）；同一商品可重复选多行（例如一单里
+ * 同款分别卖 899 和 799），不做去重。清空关联商品时只清零售价基准，名称与已填单价保留。
+ */
 function handlePickProduct(row: ItemRow) {
-  if (!row.productId) return
+  if (!row.productId) {
+    row.retailPrice = null
+    return
+  }
   const product = optionsForRow(row).find((p) => p.id === row.productId)
   if (!product) return
   row.productName = product.name
   row.productCode = product.code || ''
+  const retail = product.retailPrice ?? null
+  row.retailPrice = retail
+  if (retail !== null && Number(retail) > 0) {
+    row.unitPrice = Number(retail)
+  }
 }
 
 /* ==================== 重置 / 提交 ==================== */
@@ -660,9 +701,10 @@ async function handleSubmit() {
 
   submitting.value = true
   try {
+    const willApprove = needsApproval.value
     await createSalesOrderApi(payload)
-    ElMessage.success('创建常规销售订单成功')
-    // 跳回列表：列表 onMounted 会重新拉取，新单以「待发货」排在最前
+    ElMessage.success(willApprove ? '已提交审批，等待主管通过' : '创建常规销售订单成功')
+    // 跳回列表：列表 onMounted 会重新拉取，新单以「待发货 / 待审批」排在最前
     await router.push('/order/list')
   } catch {
     /* 错误提示由请求拦截器统一弹出 */
@@ -869,6 +911,54 @@ onMounted(async () => {
 .sum-pay {
   color: #f56c6c;
   font-size: 16px;
+}
+
+/* 单价输入框下方的建议零售价参考 */
+.retail-ref {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #909399;
+}
+
+.low-tag {
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 4px;
+  border-radius: 6px;
+  color: #f56c6c;
+  background: #fef0f0;
+  white-space: nowrap;
+}
+
+/* 低于零售价提示条（明细区 / 右侧摘要） */
+.approval-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 7px 10px;
+  border: 1px solid #fde2e2;
+  border-radius: 6px;
+  background: #fef0f0;
+  color: #f56c6c;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.summary-approval {
+  margin-top: 10px;
+  padding: 7px 9px;
+  border: 1px solid #fde2e2;
+  border-radius: 6px;
+  background: #fef0f0;
+  color: #f56c6c;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .remark-item {

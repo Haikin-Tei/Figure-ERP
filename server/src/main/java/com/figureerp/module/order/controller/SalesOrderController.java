@@ -2,6 +2,7 @@ package com.figureerp.module.order.controller;
 
 import com.figureerp.common.result.PageResult;
 import com.figureerp.common.result.Result;
+import com.figureerp.module.order.dto.SalesOrderApprovalRequest;
 import com.figureerp.module.order.dto.SalesOrderQuery;
 import com.figureerp.module.order.dto.SalesOrderSaveRequest;
 import com.figureerp.module.order.dto.SalesOrderStatusRequest;
@@ -49,7 +50,7 @@ public class SalesOrderController {
         return Result.success(salesOrderService.page(query));
     }
 
-    @Operation(summary = "订单统计", description = "订单总数 / 待发货 / 本月订单数 / 本月销售额（排除已取消）")
+    @Operation(summary = "订单统计", description = "订单总数 / 待发货 / 待审批 / 本月订单数 / 本月销售额（排除已取消、已驳回）")
     @GetMapping("/summary")
     public Result<SalesOrderSummaryVO> summary() {
         return Result.success(salesOrderService.summary());
@@ -76,13 +77,15 @@ public class SalesOrderController {
     }
 
     @Operation(summary = "新增订单",
-            description = "单号留空自动生成（SO + yyyyMMdd + 4 位）；金额按明细重算；初始状态「待发货」")
+            description = "单号留空自动生成（SO + yyyyMMdd + 4 位）；金额按明细重算；"
+                    + "明细均不低于商品建议零售价时初始状态「待发货」，任一行低于建议零售价则进入「待审批」")
     @PostMapping
     public Result<Long> create(@Valid @RequestBody SalesOrderSaveRequest req) {
         return Result.success("新增成功", salesOrderService.create(req));
     }
 
-    @Operation(summary = "编辑订单", description = "仅「待发货」可编辑；明细整体替换；金额重算")
+    @Operation(summary = "编辑订单",
+            description = "仅「待发货」可编辑；明细整体替换；金额重算；编辑后出现低于建议零售价的明细会重新进入「待审批」")
     @PutMapping("/{id}")
     public Result<Void> update(@PathVariable Long id, @Valid @RequestBody SalesOrderSaveRequest req) {
         salesOrderService.update(id, req);
@@ -90,14 +93,22 @@ public class SalesOrderController {
     }
 
     @Operation(summary = "订单状态流转",
-            description = "发货 P→S、完成 S→D、取消 P/S→X；单向不可回退，备注会追加留痕")
+            description = "发货 P→S、完成 S→D、取消 P/S/X→X；待审批只能取消 X，通过 / 驳请走审批接口；单向不可回退，备注会追加留痕")
     @PutMapping("/{id}/status")
     public Result<Void> changeStatus(@PathVariable Long id, @Valid @RequestBody SalesOrderStatusRequest req) {
         salesOrderService.changeStatus(id, req);
         return Result.success("状态已更新", null);
     }
 
-    @Operation(summary = "删除订单", description = "仅「待发货」可删；逻辑删除，明细一并删除")
+    @Operation(summary = "订单审批",
+            description = "低价单审批（仅「待审批」W）：通过 → P 待发货；驳回 → R 已驳回（原因必填）；仅主管级及以上可操作")
+    @PutMapping("/{id}/approval")
+    public Result<Void> approve(@PathVariable Long id, @Valid @RequestBody SalesOrderApprovalRequest req) {
+        salesOrderService.approve(id, req);
+        return Result.success(Boolean.TRUE.equals(req.getApproved()) ? "已审批通过" : "已驳回", null);
+    }
+
+    @Operation(summary = "删除订单", description = "待审批 / 待发货 / 已驳回 / 已取消可删；逻辑删除，明细一并删除")
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id) {
         salesOrderService.delete(id);

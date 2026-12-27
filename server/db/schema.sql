@@ -259,6 +259,9 @@ CREATE TABLE IF NOT EXISTS `logistics_order`
     `order_no`        varchar(30)    NOT NULL COMMENT '物流单号：LO + yyyyMMdd + 4 位序号，未删除记录中唯一',
     `supplier_code`   varchar(20)             DEFAULT NULL COMMENT '物流供应商编码，见 LogisticsSupplier 枚举',
     `waybill_no`      varchar(50)             DEFAULT NULL COMMENT '快递运单号，手填，可空',
+    `source_type`     char(1)                 DEFAULT NULL COMMENT '来源类型：S销售订单 T转储（预留） 空=手工/历史单',
+    `source_id`       bigint                  DEFAULT NULL COMMENT '来源单据 id（sales_order.id 等）',
+    `source_no`       varchar(40)             DEFAULT NULL COMMENT '来源单号快照（如 SO202612010001）',
     `status`          char(1)        NOT NULL DEFAULT 'C' COMMENT '状态：C已创建 T运输中 A已到达 X已取消',
     `origin_province` varchar(30)    NOT NULL DEFAULT '上海市' COMMENT '发货地-省',
     `origin_city`     varchar(30)    NOT NULL DEFAULT '上海市' COMMENT '发货地-市',
@@ -285,7 +288,8 @@ CREATE TABLE IF NOT EXISTS `logistics_order`
     KEY `idx_status_create` (`status`, `create_time`),
     KEY `idx_supplier_code` (`supplier_code`),
     KEY `idx_dest` (`dest_province`, `dest_city`),
-    KEY `idx_ship_time` (`ship_time`)
+    KEY `idx_ship_time` (`ship_time`),
+    KEY `idx_source` (`source_type`, `source_id`)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_general_ci COMMENT ='物流单（发货运输单）';
@@ -301,7 +305,7 @@ CREATE TABLE IF NOT EXISTS `logistics_order_item`
 (
     `id`           bigint       NOT NULL AUTO_INCREMENT COMMENT '主键',
     `logistics_id` bigint       NOT NULL COMMENT '所属物流单，logistics_order.id',
-    `product_id`   bigint       NOT NULL COMMENT '手办商品，figure_product.id',
+    `product_id`   bigint                DEFAULT NULL COMMENT '手办商品，figure_product.id；来源销售单里未建档的手办可为空',
     `product_name` varchar(200) NOT NULL COMMENT '手办名称快照',
     `product_code` varchar(50)           DEFAULT NULL COMMENT '货号快照',
     `quantity`     int          NOT NULL COMMENT '件数，必须大于 0',
@@ -347,6 +351,7 @@ CREATE TABLE IF NOT EXISTS `figure_product`
     `images`          text                   DEFAULT NULL COMMENT '商品图片 URL 列表，逗号分隔，3~4 张',
     `remark`          varchar(500)           DEFAULT NULL COMMENT '备注',
     `status`          tinyint       NOT NULL DEFAULT 1 COMMENT '状态：1启用 0停用',
+    `retail_price`    decimal(10, 2)         DEFAULT NULL COMMENT '建议零售价（元）；录单选择商品时带出单价，成交价低于它需审批；为空不参与低价判定',
     `create_time`     datetime               DEFAULT NULL COMMENT '创建时间',
     `update_time`     datetime               DEFAULT NULL COMMENT '更新时间',
     `deleted`         tinyint       NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
@@ -543,17 +548,24 @@ CREATE TABLE IF NOT EXISTS `inbound_item`
 -- 为什么单独立表，不复用 inbound_order：
 --   转储不是「进」也不是「出」，它有源和目标两组库位，用出入库单表达不了；
 --   硬塞进去就得加 from_/to_ 两套字段，让入库单也背上一半永远用不到的空列。
---   这里单独存，转储确认时再往 inbound_order 里补两条只读记录（转储出 / 转储入），
+-- 这里单独存，转储完成时再往 inbound_order 里补两条只读记录（转储出 / 转储入），
 --   这样「出入库记录」页仍然一屏看到全部库存变动，不用跨页拼数据。
 --
 -- 典型场景：上海库某件手办破损 → 转到上海退货库；或上海库往外地仓调货。
 --
--- status：C 已转储（保存即生效）/ X 已作废（作废时按明细反向回滚两端库存）
--- 与出库一样不做草稿：转储是对已知库存的操作，当场生效才有意义。
+-- status 流转（v2.38 起改为审批流，新建不再直接改库存）：
+--   W 待审核 ──审核通过──▶ A 转储中 ──转储完成──▶ C 已转储 ──作废──▶ X 已作废
+--     │                       │
+--     └──审核驳回──▶ R 已驳回   └──作废（未动库存）──▶ X 已作废
+--   - W / A / R 期间库存完全没有变动；只有「转储完成」（物流岗或管理级）才真正
+--     扣减源库位、增加目标库位，并生成两条台账（ZZ…-OUT / ZZ…-IN）；
+--   - 作废：A 作废不动库存；C 作废按明细反向回滚两端库存并把台账一并置为 X；
+--   - approve_*：审核留痕（通过 / 驳回都记，驳回必填原因）；complete_*：完成留痕。
 --
 -- transfer_no 不建 UNIQUE（本表逻辑删除），唯一性由 TransferService 校验。
 -- 单号格式 ZZ + yyyyMMdd + 4 位序号。
--- total_cost 按源库位的加权均价结转，作废回退时按同一金额冲销，两端账能对上。
+-- total_cost 按源库位的加权均价结转，作废回退时按同一金额冲销，两端账能对上；
+-- W / A 阶段为按当前源库位均价的预估，转储完成时按实际均价重算并覆盖。
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `transfer_order`
 (
@@ -563,12 +575,19 @@ CREATE TABLE IF NOT EXISTS `transfer_order`
     `from_shelf_id`     bigint                  DEFAULT NULL COMMENT '源货架，shelf.id，可空',
     `to_warehouse_id`   bigint         NOT NULL COMMENT '目标仓库，warehouse.id',
     `to_shelf_id`       bigint                  DEFAULT NULL COMMENT '目标货架，shelf.id，可空',
-    `status`            char(1)        NOT NULL DEFAULT 'C' COMMENT '状态：C已转储 X已作废',
+    `status`            char(1)        NOT NULL DEFAULT 'W' COMMENT '状态：W待审核 A转储中 C已转储 R已驳回 X已作废',
     `total_quantity`    int            NOT NULL DEFAULT 0 COMMENT '明细件数合计，后端重算',
-    `total_cost`        decimal(14, 2) NOT NULL DEFAULT 0.00 COMMENT '明细成本合计，按源库位均价结转',
-    `transfer_time`     datetime                DEFAULT NULL COMMENT '转储时间',
+    `total_cost`        decimal(14, 2) NOT NULL DEFAULT 0.00 COMMENT '明细成本合计，按源库位均价结转（完成时重算）',
+    `transfer_time`     datetime                DEFAULT NULL COMMENT '转储时间（申请时填写，默认当前时间）',
     `operator`          varchar(50)             DEFAULT NULL COMMENT '经办人',
     `remark`            varchar(500)            DEFAULT NULL COMMENT '备注，如破损原因',
+    `approve_user_id`   bigint                  DEFAULT NULL COMMENT '审核人 sys_user.id',
+    `approve_user_name` varchar(50)             DEFAULT NULL COMMENT '审核人姓名快照',
+    `approve_time`      datetime                DEFAULT NULL COMMENT '审核时间',
+    `approve_remark`    varchar(255)            DEFAULT NULL COMMENT '审核意见 / 驳回原因（驳回必填）',
+    `complete_user_id`  bigint                  DEFAULT NULL COMMENT '转储完成操作人 sys_user.id',
+    `complete_user_name` varchar(50)            DEFAULT NULL COMMENT '转储完成操作人姓名快照',
+    `complete_time`     datetime                DEFAULT NULL COMMENT '转储完成时间（此时才变动库存）',
     `create_time`       datetime                DEFAULT NULL COMMENT '创建时间',
     `update_time`       datetime                DEFAULT NULL COMMENT '更新时间',
     `deleted`           tinyint        NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
@@ -583,9 +602,10 @@ CREATE TABLE IF NOT EXISTS `transfer_order`
 
 -- ------------------------------------------------------------
 -- 转储单明细（一行 = 一款手办 + 数量 + 结转成本）
--- transfer_id 关联 transfer_order.id；明细随单保存，编辑时先删后插（同一事务内）。
--- unit_cost 是源库位当时的加权均价，由后端算好后写死：
---   作废回退时按这个金额冲销，不能回算当前均价（后来入库过，均价已经变了）。
+-- transfer_id 关联 transfer_order.id；明细随单保存，不提供编辑接口。
+-- unit_cost / amount 是「转储完成那一刻源库位的加权均价」，由后端算好后写死：
+--   申请 / 审核阶段只是预估（按当时均价），完成时按实际均价重算覆盖；
+--   作废回退按完成时写死的金额冲销，不能回算当前均价（后来入库过，均价已经变了）。
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `transfer_item`
 (
@@ -597,6 +617,7 @@ CREATE TABLE IF NOT EXISTS `transfer_item`
     `quantity`     int            NOT NULL COMMENT '转储数量，必须大于 0',
     `unit_cost`    decimal(10, 2)         DEFAULT NULL COMMENT '结转单位成本（源库位均价）',
     `amount`       decimal(12, 2) NOT NULL DEFAULT 0.00 COMMENT '小计成本 = 数量 × 单位成本，后端计算',
+    `last_inbound_time` datetime       DEFAULT NULL COMMENT '源库位最近入库时间快照：转储不改变它，完成时带到目标库存行、作废回滚重建源行时还原',
     `remark`       varchar(255)           DEFAULT NULL COMMENT '备注',
     `sort_no`      int            NOT NULL DEFAULT 0 COMMENT '排序号',
     `create_time`  datetime                DEFAULT NULL COMMENT '创建时间',
@@ -610,7 +631,7 @@ CREATE TABLE IF NOT EXISTS `transfer_item`
   COLLATE = utf8mb4_general_ci COMMENT ='转储单明细';
 
 -- ------------------------------------------------------------
--- 库存（菜单：库存管理 → 手办列表）
+-- 库存（菜单：库存管理 → 手办库存列表）
 -- 一行 = 某一款手办在某个库位（仓库 / 货架）上的在库数量。
 --
 -- 为什么按「手办 + 库位」拆行，而不是每个手办一行总量：
@@ -1028,7 +1049,7 @@ CREATE TABLE IF NOT EXISTS `sales_order`
     `id`               bigint        NOT NULL AUTO_INCREMENT COMMENT '主键',
     `order_no`         varchar(40)   NOT NULL COMMENT '订单号：渠道原始单号或 SO+yyyyMMdd+4 位，同渠道内唯一',
     `channel`          varchar(30)   NOT NULL COMMENT '销售渠道编码，见 SalesChannel：PDD/DOUYIN/MINIAPP/TAOBAO/JD/XHS/WECHAT/OFFLINE/OTHER',
-    `status`           char(1)       NOT NULL DEFAULT 'P' COMMENT '状态：P待发货 S已发货 D已完成 X已取消',
+    `status`           char(1)       NOT NULL DEFAULT 'P' COMMENT '状态：W待审批 P待发货 S已发货 D已完成 R已驳回 X已取消',
     `customer_name`    varchar(50)            DEFAULT NULL COMMENT '客户昵称 / 姓名（下单时快照）',
     `customer_phone`   varchar(30)            DEFAULT NULL COMMENT '客户电话（下单时快照）',
     `customer_id`      bigint                 DEFAULT NULL COMMENT '大客户 key_customer.id，可空：散客下单不挂档案',
@@ -1046,6 +1067,10 @@ CREATE TABLE IF NOT EXISTS `sales_order`
     `pay_amount`       decimal(12, 2) NOT NULL DEFAULT 0.00 COMMENT '实付金额（元）= 商品 + 运费 - 优惠，后端计算',
     `ship_time`        datetime               DEFAULT NULL COMMENT '发货时间：P → S 时写入',
     `finish_time`      datetime               DEFAULT NULL COMMENT '完成时间：S → D 时写入',
+    `approve_user_id`  bigint                 DEFAULT NULL COMMENT '低价单审批人 sys_user.id',
+    `approve_user_name` varchar(50)           DEFAULT NULL COMMENT '审批人姓名快照',
+    `approve_time`     datetime               DEFAULT NULL COMMENT '审批时间',
+    `approve_remark`   varchar(500)           DEFAULT NULL COMMENT '审批意见 / 驳回原因（驳回必填）',
     `operator`         varchar(50)            DEFAULT NULL COMMENT '经办人姓名，默认取当前登录用户',
     `remark`           varchar(500)           DEFAULT NULL COMMENT '备注；状态流转会追加留痕行',
     `create_time`      datetime               DEFAULT NULL COMMENT '创建时间',
@@ -1068,7 +1093,9 @@ CREATE TABLE IF NOT EXISTS `sales_order`
 -- order_id 关联 sales_order.id；明细随单保存，编辑时先删后插（同一事务内）。
 -- product_id 可空：渠道订单里常有档案没建的新品 / 同人周边，
 --   强制关联商品目录会让录单卡住；能关联就关联，关联不上只留名称快照。
--- product_name / product_code / unit_price 都是下单时快照，商品后来改名改价不影响历史单。
+-- product_name / product_code / unit_price / retail_price 都是下单时快照，商品后来改名改价不影响历史单。
+-- retail_price 为保存明细时按 product_id 回查 figure_product.retail_price 写入的「建议零售价快照」，
+--   不信任前端传值；unit_price < retail_price 且 retail_price > 0 即判为低价行，触发订单待审批。
 -- amount = unit_price × quantity，落库即固定，不在前端重算。
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `sales_order_item`
@@ -1078,7 +1105,8 @@ CREATE TABLE IF NOT EXISTS `sales_order_item`
     `product_id`   bigint                 DEFAULT NULL COMMENT '手办商品 figure_product.id，可空（渠道独有款未建档）',
     `product_name` varchar(200)  NOT NULL COMMENT '商品名称快照',
     `product_code` varchar(50)            DEFAULT NULL COMMENT 'SKU / 货号快照',
-    `unit_price`   decimal(10, 2) NOT NULL DEFAULT 0.00 COMMENT '成交单价（元）',
+    `unit_price`   decimal(10, 2) NOT NULL DEFAULT 0.00 COMMENT '成交单价（元），可改价',
+    `retail_price` decimal(10, 2)          DEFAULT NULL COMMENT '建议零售价快照（元）；为空不参与低价判定',
     `quantity`     int           NOT NULL COMMENT '件数，必须大于 0',
     `amount`       decimal(12, 2) NOT NULL DEFAULT 0.00 COMMENT '小计（元）= 单价 × 件数，后端重算',
     `remark`       varchar(255)           DEFAULT NULL COMMENT '备注',
@@ -1146,7 +1174,10 @@ CREATE TABLE IF NOT EXISTS `key_customer`
 -- recycle_no：留空时后端生成 RC + yyyyMMdd + 4 位流水；手填受 Service 层唯一性校验
 --   （不建物理唯一索引，避免与老数据 / 历史号冲突后无法补救）。
 -- customer_id：可空，关联大客户档案 key_customer.id；
---   customer_name / customer_phone 保存建单时快照（档案改名不影响历史单）。
+--   customer_name / customer_phone 保存建单时快照（档案改名不影响历史单）；
+--   列表接口（REC-01）不下发明文手机号，只返回 customerPhoneMasked（如 138****8001），
+--   详情接口（REC-04）返回完整号码，供列表「眼睛」按钮查看与编辑回填。
+-- image_url：单张展示图片 URL（可空），列表「展示图片」列缩略展示、点击放大。
 -- item_condition：成色编码，见 RecycleItemCondition（MISB / OPENED / DISPLAYED / DAMAGED）。
 -- 金额列可空：客户期望价 / 我方初估报价建单时可能还没谈定，最终收购价在验货通过时写入。
 -- ------------------------------------------------------------
@@ -1154,6 +1185,7 @@ CREATE TABLE IF NOT EXISTS `recycle_order`
 (
     `id`               bigint        NOT NULL AUTO_INCREMENT COMMENT '主键',
     `recycle_no`       varchar(40)   NOT NULL COMMENT '回收单号：留空自动生成 RC+yyyyMMdd+4 位',
+    `image_url`        varchar(500)           DEFAULT NULL COMMENT '展示图片 URL（单张；上传接口返回的 /uploads/... 或外链）',
     `customer_id`      bigint                 DEFAULT NULL COMMENT '大客户 key_customer.id，可空：散客不挂档案',
     `customer_name`    varchar(80)   NOT NULL COMMENT '客户姓名 / 称呼（建单时快照）',
     `customer_phone`   varchar(30)            DEFAULT NULL COMMENT '客户电话（建单时快照）',
@@ -1317,27 +1349,31 @@ CREATE TABLE IF NOT EXISTS `prepaid_card_flow`
 -- 订单管理 → 拍卖订单（直播间一口价成交，拍品可为二手 / 全新）
 --
 -- 一条记录 = 一件拍品在直播间按「一口价」成交的订单（不设竞价过程，成交价即 price）。
--- 拍品多为二手的闲置手办，second_hand = 1 时用 item_condition 记成色
--- （编码同回收单成色：MISB 全新未拆 / OPENED 已拆未摆 / DISPLAYED 已摆无盒 / DAMAGED 有损缺件），
--- 全新拍品 second_hand = 0、成色为空。
+-- 拍品多为二手的闲置手办：second_hand 区分二手 / 全新（仅作分类与筛选）；
+-- 产品状态 product_status 为**多选**（逗号分隔的编码，编码同回收单成色：
+--   MISB 全新未拆 / OPENED 已拆未摆 / DISPLAYED 已摆无盒 / DAMAGED 有损缺件），二手 / 全新均可选、可空；
+-- image_url 记录拍品展示图片（单张，/uploads/... 或外链），用于列表 / 详情快速辨认是哪一件二手拍品。
 -- 拍品可以不关联商品档案（二手 / 未建档的款），product_id 可空，名称 / SKU 为成交时快照。
 -- total_amount = price × quantity，由后端重算，前端只显示。
 -- 状态沿用销售订单状态机（SalesOrderStatus）：P 待发货 → S 已发货 → D 已完成，P / S 可取消成 X；
 --   待发货可编辑；待发货与已取消可逻辑删除。
 -- 单号留空自动生成 AU + yyyyMMdd + 4 位流水（取号含已删除记录），手填在未删除记录内唯一。
 -- 不扣库存：与 sales_order 同一口径，订单只记交易事实，出库走出入库单。
+-- 买家电话打码：列表接口（AUC-01）不下发明文 customer_phone，只给 customer_phone 打码后的
+--   customerPhoneMasked；完整号码只在详情接口（AUC-04）返回（列表点眼睛按钮调详情查看）。
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `auction_order`
 (
     `id`               bigint        NOT NULL AUTO_INCREMENT COMMENT '主键',
     `auction_no`       varchar(40)   NOT NULL COMMENT '拍卖单号：留空自动生成 AU+yyyyMMdd+4 位',
+    `image_url`        varchar(500)           DEFAULT NULL COMMENT '拍品展示图片 URL（单张；上传接口返回的 /uploads/... 或外链）',
     `auction_session`  varchar(100)           DEFAULT NULL COMMENT '直播场次 / 直播间名称，如「抖音直播 · 12月20日晚场」',
     `auction_time`     datetime      NOT NULL COMMENT '拍卖成交时间',
     `product_id`       bigint                 DEFAULT NULL COMMENT '关联手办商品 figure_product.id，可空（二手 / 未建档拍品）',
     `product_name`     varchar(200)  NOT NULL COMMENT '拍品名称快照',
     `product_code`     varchar(50)            DEFAULT NULL COMMENT 'SKU / 货号快照',
     `second_hand`      tinyint       NOT NULL DEFAULT 1 COMMENT '是否二手：1是（二手 / 闲置） 0否（全新）',
-    `item_condition`   varchar(20)            DEFAULT NULL COMMENT '成色（二手时）：MISB全新未拆 OPENED已拆未摆 DISPLAYED已摆无盒 DAMAGED有损缺件',
+    `product_status`   varchar(120)           DEFAULT NULL COMMENT '产品状态（多选，逗号分隔）：MISB全新未拆 OPENED已拆未摆 DISPLAYED已摆无盒 DAMAGED有损缺件',
     `price`            decimal(12, 2) NOT NULL DEFAULT 0.00 COMMENT '一口价（成交单价，元）',
     `quantity`         int           NOT NULL DEFAULT 1 COMMENT '件数',
     `total_amount`     decimal(12, 2) NOT NULL DEFAULT 0.00 COMMENT '成交金额（元）= 一口价 × 件数，后端重算',
@@ -1383,6 +1419,7 @@ CREATE TABLE IF NOT EXISTS `auction_order`
 -- 时间戳：presale_time 为预售下单时间（业务时间，列表按它筛选 / 倒序）；
 --   deposit_time / arrival_time / balance_time / finish_time / cancel_time 在状态流转时写入。
 -- 单号留空自动生成 PS + yyyyMMdd + 4 位流水（取号含已删除记录），手填在未删除记录内唯一。
+-- customer_phone 明文落库（建单快照）；列表接口不下发明文、只给掩码，详情接口返回完整号码。
 -- 可编辑：仅 P / A / B（已完成、已取消不可改）；可删除：仅 P（未收款）与 X（已取消）。
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `presale_order`
@@ -1614,4 +1651,275 @@ CREATE TABLE IF NOT EXISTS `presale_order`
 --         （待到货）→ B 待付尾款（货到）→ D 已完成，P / A / B 可取消成 X；
 --         交期不定、不受时效影响（不设到期时间、无自动取消 / 逾期逻辑，arrival_note 仅说明文本）；
 --         单号 PS + yyyyMMdd + 4 位。
+-- ------------------------------------------------------------
+
+-- ------------------------------------------------------------
+-- v2.31：拍卖订单列表优化 —— 展示图片、产品状态多选、买家电话打码
+--
+--   对已建好的库（含 test / prod 保留库）执行一次：
+--     ALTER TABLE `auction_order`
+--       ADD COLUMN `image_url` varchar(500) DEFAULT NULL
+--         COMMENT '拍品展示图片 URL（单张；上传接口返回的 /uploads/... 或外链）' AFTER `auction_no`,
+--       ADD COLUMN `product_status` varchar(120) DEFAULT NULL
+--         COMMENT '产品状态（多选，逗号分隔）：MISB全新未拆 OPENED已拆未摆 DISPLAYED已摆无盒 DAMAGED有损缺件' AFTER `second_hand`;
+--     UPDATE `auction_order` SET `product_status` = `item_condition`
+--       WHERE `item_condition` IS NOT NULL AND `item_condition` <> '';
+--     ALTER TABLE `auction_order` DROP COLUMN `item_condition`;
+--
+--   口径：
+--     - image_url：单张拍品展示图（领取 /api/product/upload 返回的 /uploads/products/... 或外链），可空；
+--       列表「展示图片」列缩略展示、点击放大，详情抽屉同步展示；未传清空。
+--     - product_status：原单选 item_condition 改为多选，编码不变、逗号分隔去重保存；
+--       二手 / 全新拍品均可选、可空；后端校验非法编码报 1003「产品状态不存在：xxx」；
+--       列表单独「产品状态」列展示二手/全新 + 全部状态标签。旧列 item_condition 迁移后删除。
+--     - customer_phone：明文仍落库（成交快照）；列表分页接口（AUC-01）不下发明文，
+--       customerPhone 恒为 null、只给 customerPhoneMasked（如 138****8001）；
+--       详情接口（AUC-04）返回完整号码，供列表「眼睛」按钮与编辑回填。
+-- ------------------------------------------------------------
+
+-- ------------------------------------------------------------
+-- v2.32：二手商品回收列表优化 —— 展示图片、买家电话打码
+--
+--   对已建好的库（含 test / prod 保留库）执行一次：
+--     ALTER TABLE `recycle_order`
+--       ADD COLUMN `image_url` varchar(500) DEFAULT NULL
+--         COMMENT '展示图片 URL（单张；上传接口返回的 /uploads/... 或外链）' AFTER `recycle_no`;
+--
+--   口径：
+--     - image_url：单张回收商品展示图（/api/product/upload 返回的 /uploads/products/... 或外链），可空；
+--       列表「展示图片」列（回收单号之后）缩略展示、点击放大，详情抽屉同步展示；新增 / 编辑页可上传、更换、移除。
+--     - customer_phone：明文仍落库（建单快照）；列表分页接口（REC-01）不下发明文，
+--       customerPhone 恒为 null、只给 customerPhoneMasked（如 138****8001）；详情接口（REC-04）
+--       返回完整号码，供列表操作栏「眼睛」按需查看与编辑回填。keyword 仍可按完整电话搜索（出参脱敏）。
+-- ------------------------------------------------------------
+
+-- ------------------------------------------------------------
+-- v2.34：预售订单列表客户手机号打码（无 DDL，仅接口口径）
+--
+--   口径（表结构不变）：
+--     - customer_phone 明文仍落库（建单快照）；
+--     - 列表接口（PRS-01）不下发明文：customerPhone 恒为 null，只给 customerPhoneMasked
+--       （保留前 3 后 4，如 138****8001）；keyword 仍可按完整电话搜索（出参脱敏）；
+--     - 详情接口（PRS-04）返回完整 customerPhone，供列表操作栏「眼睛」按需查看与编辑页回填。
+-- ------------------------------------------------------------
+
+-- ------------------------------------------------------------
+-- v2.35：所有订单列表客户手机号打码；三个列表页眼睛统一到操作列（无 DDL，仅接口口径 / 前端交互）
+--
+--   口径（表结构不变）：
+--     - sales_order.customer_phone 明文仍落库；列表接口（ORD-01）不下发明文：
+--       customerPhone 恒为 null，只给 customerPhoneMasked（保留前 3 后 4，如 138****8001）；
+--       keyword 仍可按完整电话搜索（出参脱敏）；
+--     - 详情接口（ORD-04）返回完整 customerPhone，供列表操作栏「眼睛」按需查看与编辑弹窗回填；
+--     - 拍卖订单（AUC-01）/ 回收列表（REC-01）/ 预售列表（PRS-01）口径不变，前端把查看电话的
+--       眼睛从客户 / 买家列统一移到操作列最前，客户列只保留掩码文本，点眼睛展开完整号码。
+-- ------------------------------------------------------------
+
+-- ------------------------------------------------------------
+-- v2.36：商品建议零售价 + 订单明细零售价快照 + 低价单审批流（W 待审批 / R 已驳回）
+--
+--   对已建好的库（含 test / prod 保留库）执行一次：
+--     ALTER TABLE `figure_product`
+--       ADD COLUMN `retail_price` decimal(10,2) DEFAULT NULL
+--         COMMENT '建议零售价（元）；录单选择商品时带出单价，成交价低于它需审批'
+--         AFTER `status`;
+--     ALTER TABLE `sales_order_item`
+--       ADD COLUMN `retail_price` decimal(10,2) DEFAULT NULL
+--         COMMENT '建议零售价快照（元）；为空不参与低价判定'
+--         AFTER `unit_price`;
+--     ALTER TABLE `sales_order`
+--       ADD COLUMN `approve_user_id` bigint DEFAULT NULL COMMENT '低价单审批人 sys_user.id' AFTER `finish_time`,
+--       ADD COLUMN `approve_user_name` varchar(50) DEFAULT NULL COMMENT '审批人姓名快照' AFTER `approve_user_id`,
+--       ADD COLUMN `approve_time` datetime DEFAULT NULL COMMENT '审批时间' AFTER `approve_user_name`,
+--       ADD COLUMN `approve_remark` varchar(500) DEFAULT NULL COMMENT '审批意见 / 驳回原因（驳回必填）' AFTER `approve_time`;
+--     ALTER TABLE `sales_order`
+--       MODIFY COLUMN `status` char(1) NOT NULL DEFAULT 'P'
+--         COMMENT '状态：W待审批 P待发货 S已发货 D已完成 R已驳回 X已取消';
+--
+--   口径：
+--     - retail_price（figure_product）：可空；为空 = 不设参考价，录单不带价、不参与低价判定；
+--       编辑时传 null 可清空（实体字段 FieldStrategy.ALWAYS）。
+--     - sales_order_item.retail_price：保存明细时按 product_id 回查商品档案写入快照，
+--       不信任前端传值；判定「低于零售价」= retail_price > 0 且 unit_price < retail_price。
+--     - sales_order.status：新增 W 待审批 / R 已驳回；新增时任一行低价 → W，否则 P；
+--       编辑仅 P 可做，编辑后出现低价行重新进入 W 并清空旧审批留痕；
+--       W→P（审批通过）/ W→R（审批驳回）只能走 PUT /api/orders/{id}/approval（主管级及以上），
+--       通用状态接口（ORD-07）不允许，W 只能取消成 X；R 为终态、可删除。
+--     - 审批留痕：approve_user_id / approve_user_name / approve_time / approve_remark 落库，
+--       备注追加「[时间] 审批通过：意见」/「[时间] 审批驳回：意见」。
+-- ------------------------------------------------------------
+
+-- ------------------------------------------------------------
+-- 优惠管理（v2.37）：优惠券规则（券模板）+ 已发放到客户的券
+--
+-- 一个优惠券活动 / 规则 = 一条 promo_coupon；把券发到客户手上 = 每人每张一条 promo_coupon_issue，
+-- 发放时把规则与客户信息拍成快照，之后修改规则不影响已发出的券。
+--
+-- promo_coupon.type：FULL_REDUCTION 满减券（threshold_amount + reduce_amount）/
+--   DISCOUNT 折扣券（discount_rate + max_discount，rate 0.9500 表示 9.5 折，最高优惠封顶）。
+-- promo_coupon.validity_type：FIXED 固定起止时间（valid_start / valid_end）/
+--   DAYS 发放后 N 天有效（valid_days，发放时换算成每张券自己的 valid_start / valid_end）。
+-- promo_coupon_issue.status：U 未使用 / D 已核销 / V 已作废；「已过期」不落库，
+--   由 status='U' 且 valid_end < NOW() 推导（查询与统计口径一致）。
+-- 核销时记录 used_order_no / used_order_amount / used_discount_amount，优惠金额由后端按快照规则计算：
+--   满减券 = reduce_amount（不超过订单金额）；折扣券 = order_amount × (1 - discount_rate)，
+--   四舍五入到分后受 max_discount 封顶；订单金额未达 threshold_amount 不可核销。
+-- 发放来源 source_type：USER 指定客户（customerIds）/ GROUP 预设客群（source_code / source_name）。
+--
+-- 增量说明（v2.37）：新增 2 张表 promo_coupon、promo_coupon_issue，无 ALTER。
+--   新库按本文件顺序执行即可；老库直接执行本段两条 CREATE TABLE IF NOT EXISTS 即可。
+--   dev / figure_erp_test / figure_erp_prod 三库均已建表。
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `promo_coupon`
+(
+    `id`               bigint        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `name`             varchar(80)   NOT NULL COMMENT '券名称',
+    `type`             varchar(20)   NOT NULL COMMENT '券类型：FULL_REDUCTION 满减券 / DISCOUNT 折扣券',
+    `threshold_amount` decimal(10,2) NOT NULL DEFAULT 0.00 COMMENT '使用门槛（元）：订单金额满该值可用；0 表示无门槛',
+    `reduce_amount`    decimal(10,2)          DEFAULT NULL COMMENT '满减金额（元）；满减券必填',
+    `discount_rate`    decimal(6,4)           DEFAULT NULL COMMENT '折扣率（0~1，如 0.9500 = 9.5 折）；折扣券必填',
+    `max_discount`     decimal(10,2)          DEFAULT NULL COMMENT '最高优惠金额（元）；折扣券必填，封顶',
+    `validity_type`    varchar(10)   NOT NULL DEFAULT 'FIXED' COMMENT '有效期类型：FIXED 固定时间 / DAYS 发放后N天有效',
+    `valid_start`      datetime               DEFAULT NULL COMMENT '固定有效期开始（FIXED 时有值）',
+    `valid_end`        datetime               DEFAULT NULL COMMENT '固定有效期结束（FIXED 时有值）',
+    `valid_days`       int                    DEFAULT NULL COMMENT '发放后有效天数（DAYS 时有值）',
+    `remark`           varchar(255)           DEFAULT NULL COMMENT '备注 / 使用说明',
+    `operator`         varchar(50)            DEFAULT NULL COMMENT '创建人姓名',
+    `issued_count`     int           NOT NULL DEFAULT 0 COMMENT '累计已发放张数（冗余统计）',
+    `create_time`      datetime               DEFAULT NULL COMMENT '创建时间',
+    `update_time`      datetime               DEFAULT NULL COMMENT '更新时间',
+    `deleted`          tinyint       NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
+    PRIMARY KEY (`id`),
+    KEY `idx_type` (`type`),
+    KEY `idx_create_time` (`create_time`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT ='优惠券规则（券模板）';
+
+CREATE TABLE IF NOT EXISTS `promo_coupon_issue`
+(
+    `id`                    bigint        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `coupon_id`             bigint        NOT NULL COMMENT '优惠券规则 promo_coupon.id',
+    `coupon_code`           varchar(32)   NOT NULL COMMENT '券码（唯一）：CP + yyyyMMdd + 至少 6 位流水',
+    `coupon_name`           varchar(80)   NOT NULL COMMENT '券名称快照',
+    `coupon_type`           varchar(20)   NOT NULL COMMENT '券类型快照：FULL_REDUCTION / DISCOUNT',
+    `rule_text`             varchar(200)  NOT NULL COMMENT '规则文案快照，如「满100减20」「9.5折，最高优惠30元」',
+    `threshold_amount`      decimal(10,2) NOT NULL DEFAULT 0.00 COMMENT '使用门槛快照（元）',
+    `reduce_amount`         decimal(10,2)          DEFAULT NULL COMMENT '满减金额快照（元）',
+    `discount_rate`         decimal(6,4)           DEFAULT NULL COMMENT '折扣率快照',
+    `max_discount`          decimal(10,2)          DEFAULT NULL COMMENT '最高优惠快照（元）',
+    `customer_id`           bigint        NOT NULL COMMENT '大客户 key_customer.id',
+    `customer_name`         varchar(80)   NOT NULL COMMENT '客户姓名快照',
+    `customer_phone`        varchar(30)            DEFAULT NULL COMMENT '客户手机号快照',
+    `source_type`           varchar(10)   NOT NULL DEFAULT 'USER' COMMENT '发放方式：USER 指定客户 / GROUP 客群',
+    `source_code`           varchar(30)            DEFAULT NULL COMMENT '客群编码（GROUP 时有值）',
+    `source_name`           varchar(100)           DEFAULT NULL COMMENT '发放来源文案，如「指定客户」「客群：近30天成交客户」',
+    `batch_no`              varchar(32)   NOT NULL COMMENT '发放批次号：GB + yyyyMMddHHmmss + 4 位随机',
+    `valid_start`           datetime      NOT NULL COMMENT '有效期开始',
+    `valid_end`             datetime      NOT NULL COMMENT '有效期结束',
+    `status`                char(1)       NOT NULL DEFAULT 'U' COMMENT '状态：U 未使用 / D 已核销 / V 已作废（已过期由 valid_end 推导）',
+    `issued_time`           datetime      NOT NULL COMMENT '发放时间',
+    `issued_by`             varchar(50)            DEFAULT NULL COMMENT '发放人姓名',
+    `remark`                varchar(255)           DEFAULT NULL COMMENT '券备注 / 使用说明快照',
+    `used_time`             datetime               DEFAULT NULL COMMENT '核销时间',
+    `used_by`               varchar(50)            DEFAULT NULL COMMENT '核销人姓名',
+    `used_order_no`         varchar(64)            DEFAULT NULL COMMENT '核销关联订单号（选填）',
+    `used_order_amount`     decimal(10,2)          DEFAULT NULL COMMENT '核销时订单金额（元）',
+    `used_discount_amount`  decimal(10,2)          DEFAULT NULL COMMENT '核销时实际优惠金额（元），后端按规则计算',
+    `used_remark`           varchar(255)           DEFAULT NULL COMMENT '核销备注',
+    `void_time`             datetime               DEFAULT NULL COMMENT '作废时间',
+    `void_by`               varchar(50)            DEFAULT NULL COMMENT '作废人姓名',
+    `void_reason`           varchar(255)           DEFAULT NULL COMMENT '作废原因',
+    `create_time`           datetime               DEFAULT NULL COMMENT '创建时间',
+    `update_time`           datetime               DEFAULT NULL COMMENT '更新时间',
+    `deleted`               tinyint       NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除 1已删除',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_coupon_code` (`coupon_code`),
+    KEY `idx_coupon_id` (`coupon_id`),
+    KEY `idx_customer_id` (`customer_id`),
+    KEY `idx_status_valid_end` (`status`, `valid_end`),
+    KEY `idx_issued_time` (`issued_time`),
+    KEY `idx_batch_no` (`batch_no`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT ='已发放优惠券（客户券）';
+
+-- ------------------------------------------------------------
+-- v2.38：转储单改为审批流（W 待审核 → A 转储中 → C 已转储；驳回 R 已驳回；作废 X 已作废）
+--
+--   背景：新建转储单不再立即生效 / 扣库存，必须经「转储审核」通过后进入「转储中」，
+--   最后由物流人员（物流专员 / 物流主管）或系统管理员 / 总经理点击「转储完成」才真正变动库存。
+--
+--   对已建好的库（含 test / prod 保留库）执行一次：
+--     ALTER TABLE `transfer_order`
+--       ADD COLUMN `approve_user_id` bigint DEFAULT NULL COMMENT '审核人 sys_user.id' AFTER `remark`,
+--       ADD COLUMN `approve_user_name` varchar(50) DEFAULT NULL COMMENT '审核人姓名快照' AFTER `approve_user_id`,
+--       ADD COLUMN `approve_time` datetime DEFAULT NULL COMMENT '审核时间' AFTER `approve_user_name`,
+--       ADD COLUMN `approve_remark` varchar(255) DEFAULT NULL COMMENT '审核意见 / 驳回原因（驳回必填）' AFTER `approve_time`,
+--       ADD COLUMN `complete_user_id` bigint DEFAULT NULL COMMENT '转储完成操作人 sys_user.id' AFTER `approve_remark`,
+--       ADD COLUMN `complete_user_name` varchar(50) DEFAULT NULL COMMENT '转储完成操作人姓名快照' AFTER `complete_user_id`,
+--       ADD COLUMN `complete_time` datetime DEFAULT NULL COMMENT '转储完成时间（此时才变动库存）' AFTER `complete_user_name`;
+--     ALTER TABLE `transfer_order`
+--       MODIFY COLUMN `status` char(1) NOT NULL DEFAULT 'W'
+--         COMMENT '状态：W待审核 A转储中 C已转储 R已驳回 X已作废';
+--     UPDATE `transfer_order` SET `complete_time` = `transfer_time`, `complete_user_name` = `operator`
+--       WHERE `status` = 'C' AND `complete_time` IS NULL;
+--
+--   口径：
+--     - 新建（TR-05）落 W 待审核，库存不变，明细成本按当前源库位均价预估；
+--     - 审核（TR-07，主管级及以上）：通过 → A 转储中（再次校验源库位库存充足）；
+--       驳回 → R 已驳回（终态，必须填原因，库存不变）；
+--     - 转储完成（TR-08，物流岗或管理级）：A → C，此时才按实际均价扣减源库位、增加目标库位，
+--       重算 total_cost，并往 inbound_order 生成 ZZ…-OUT / ZZ…-IN 两条只读台账；
+--     - 作废（TR-06，主管级及以上）：A → X（库存未变动，直接作废）；C → X（回滚两端库存、台账置 X）；
+--       W 只能审核（通过 / 驳回），R / X 为终态；
+--     - 统计卡「本月已转储」按 complete_time 归属自然月；旧 C 记录已回填 complete_time = transfer_time。
+--   三库（figure_erp / figure_erp_test / figure_erp_prod）均已执行上述迁移。
+-- ------------------------------------------------------------
+
+-- ------------------------------------------------------------
+-- v2.38 补丁：转储保留「最近入库时间」（库位明细的 最近入库 / 在库时间 不因转储消失）
+--
+--   背景：转储只是库内移库，不是新的入库。完成时目标库位新建库存行要沿用源库位的
+--   last_inbound_time；作废回滚若源行已被整行转空删掉，新建源行时按明细快照还原。
+--
+--   对已建好的库（含 test / prod 保留库）执行一次：
+--     ALTER TABLE `transfer_item`
+--       ADD COLUMN `last_inbound_time` datetime DEFAULT NULL
+--         COMMENT '源库位最近入库时间快照：转储不改变它，完成时带到目标库存行、作废回滚重建源行时还原'
+--         AFTER `amount`;
+--   三库（figure_erp / figure_erp_test / figure_erp_prod）均已执行。
+-- ------------------------------------------------------------
+
+-- ------------------------------------------------------------
+-- v2.39：物流单列表改版为「混合物流任务」并把发货 / 确认接收接进来源单据
+--
+--   背景：物流单不再凭空录入，而是从上游两块业务流转过来 ——
+--     - 销售订单（待发货）在这里点「发货物流」：生成物流单（运输中）+ 销售单 P→S；
+--     - 回收单 / 退货单（待收货）在这里点「确认接收」：回收单 P→R（可补录快递公司 / 单号）。
+--     - 转储（T）跨仓时才会产生物流单，目前单仓暂不接入（source_type 预留 T）。
+--   物流单列表统一展示：销售订单待发货（虚拟行）+ 物流单（含销售来源 / 手工历史单）+
+--   回收单待收货 / 待验货（虚拟行），按来源、状态、关键字、创建日期筛选。
+--
+--   对已建好的库（含 test / prod 保留库）执行一次：
+--     ALTER TABLE `logistics_order`
+--       ADD COLUMN `source_type` char(1) DEFAULT NULL
+--         COMMENT '来源类型：S销售订单 T转储（预留） 空=手工/历史单' AFTER `waybill_no`,
+--       ADD COLUMN `source_id` bigint DEFAULT NULL
+--         COMMENT '来源单据 id（sales_order.id 等）' AFTER `source_type`,
+--       ADD COLUMN `source_no` varchar(40) DEFAULT NULL
+--         COMMENT '来源单号快照（如 SO202612010001）' AFTER `source_id`,
+--       ADD KEY `idx_source` (`source_type`, `source_id`);
+--     ALTER TABLE `logistics_order_item`
+--       MODIFY COLUMN `product_id` bigint DEFAULT NULL
+--         COMMENT '手办商品，figure_product.id；来源销售单里未建档的手办可为空';
+--
+--   口径：
+--     - 新建物流单（LOD-05）仍保留接口兼容，页面不再暴露独立入口；手工 / 历史单 source_type 为空；
+--     - 销售发货（LOD-11）：仅「待发货 P」销售单可发；同一销售单存在未取消物流单时拒绝重复发货；
+--       物流明细按销售单明细快照生成，销售单状态条件更新 P→S 并写发货时间；
+--     - 退货确认接收（LOD-12）：对应 recycle_order P 待收货 → R 待验货，可补录快递公司 / 快递单号；
+--     - 混合列表（LOD-09）状态码：PENDING_SHIP 待发货 / PENDING_RECEIVE 待接收 / RECEIVED 已接收 /
+--       C 已创建 / T 运输中 / A 已到达 / X 已取消；来源 sourceType：S 销售订单 / R 回收退货 / M 手工单。
+--   三库（figure_erp / figure_erp_test / figure_erp_prod）均已执行上述迁移。
 -- ------------------------------------------------------------

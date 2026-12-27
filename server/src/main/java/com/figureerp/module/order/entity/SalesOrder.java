@@ -30,7 +30,7 @@ public class SalesOrder extends BaseEntity {
     /** 销售渠道编码，见 SalesChannel */
     private String channel;
 
-    /** P 待发货 / S 已发货 / D 已完成 / X 已取消 */
+    /** W 待审批 / P 待发货 / S 已发货 / D 已完成 / R 已驳回 / X 已取消 */
     private String status;
 
     /** 客户昵称 / 姓名 */
@@ -94,6 +94,18 @@ public class SalesOrder extends BaseEntity {
 
     /** 完成时间：S → D 时写入 */
     private LocalDateTime finishTime;
+
+    /** 审批人 sys_user.id（仅低价待审批单填写） */
+    private Long approveUserId;
+
+    /** 审批人姓名快照 */
+    private String approveUserName;
+
+    /** 审批时间（通过 / 驳回时写入） */
+    private LocalDateTime approveTime;
+
+    /** 审批意见 / 驳回原因 */
+    private String approveRemark;
 
     /** 经办人姓名 */
     private String operator;

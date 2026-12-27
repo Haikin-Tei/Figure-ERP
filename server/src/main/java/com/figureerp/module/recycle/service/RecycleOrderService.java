@@ -36,7 +36,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 二手商品回收单（回收系统 → 二手商品回收）查询与维护。
+ * 二手商品回收列表（回收系统 → 二手商品回收列表）查询与维护。
  * <p>
  * 流程与状态机见 {@link RecycleStatus}：
  * <pre>
@@ -113,7 +113,8 @@ public class RecycleOrderService {
         }
 
         Page<RecycleOrder> page = recycleMapper.selectPage(new Page<>(q.getPage(), q.getSize()), w);
-        return PageResult.of(page, o -> RecycleOrderConverter.toVO(o, canWrite));
+        // 列表脱敏：不下发完整手机号，只返回 customerPhoneMasked
+        return PageResult.of(page, o -> RecycleOrderConverter.toVO(o, canWrite, false));
     }
 
     /** 顶部统计卡：总数 / 待收货 / 待验货 / 已收购单数 / 累计打款金额 */
@@ -151,10 +152,10 @@ public class RecycleOrderService {
         return data;
     }
 
-    /** 回收单详情 */
+    /** 回收单详情：返回完整客户电话，供列表「小眼睛」查看与编辑回填 */
     public RecycleOrderVO detail(Long id) {
         SysUser me = currentUserService.require();
-        return RecycleOrderConverter.toVO(getExisting(id), canWrite(me));
+        return RecycleOrderConverter.toVO(getExisting(id), canWrite(me), true);
     }
 
     /* ================= 维护 ================= */
@@ -172,6 +173,7 @@ public class RecycleOrderService {
         KeyCustomer customer = resolveCustomer(req.getCustomerId());
         RecycleOrder o = new RecycleOrder();
         o.setRecycleNo(resolveCreateNo(req.getRecycleNo()));
+        o.setImageUrl(blankToNull(req.getImageUrl()));
         o.setCustomerId(customer == null ? null : customer.getId());
         o.setCustomerName(req.getCustomerName().trim());
         // 入参电话优先，没填时用客户档案里的兜底
@@ -213,6 +215,7 @@ public class RecycleOrderService {
         // 会把「清空快递单号 / 期望价」当成「不修改」
         recycleMapper.update(null, Wrappers.<RecycleOrder>lambdaUpdate()
                 .eq(RecycleOrder::getId, id)
+                .set(RecycleOrder::getImageUrl, blankToNull(req.getImageUrl()))
                 .set(RecycleOrder::getCustomerId, customer == null ? null : customer.getId())
                 .set(RecycleOrder::getCustomerName, req.getCustomerName().trim())
                 .set(RecycleOrder::getCustomerPhone, phoneOf(req.getCustomerPhone(), customer))
@@ -288,6 +291,49 @@ public class RecycleOrderService {
 
         log.info("回收单状态流转: id={} no={} {} -> {} operator={}",
                 id, existing.getRecycleNo(), from, to, me.getRealName());
+    }
+
+    /**
+     * 确认接收（物流单列表 → 退货待接收行 → 「确认接收」）。
+     * <p>
+     * 与 {@link #changeStatus} 的 P→R 同口径，额外放行物流岗（包裹是物流人员签收的），
+     * 并且允许收货时补录 / 修改客户寄回的快递公司与单号（传 null 表示保持原值，传空串表示清空）。
+     * 状态条件更新 {@code WHERE status = 'P'}，并发重复点击只有一次成功。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void confirmReceipt(Long id, String expressCompany, String trackingNo) {
+        SysUser me = currentUserService.require();
+        if (!canWrite(me) && !UserRole.isLogistics(me.getRole())) {
+            throw new BusinessException(ResultCode.FORBIDDEN,
+                    "只有物流岗、销售岗或主管级及以上可以确认接收");
+        }
+        RecycleOrder existing = getExisting(id);
+        if (!RecycleStatus.PENDING.equals(existing.getStatus())) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR,
+                    "回收单当前是「" + RecycleStatus.labelOf(existing.getStatus())
+                            + "」，只有「待收货」可以确认接收");
+        }
+
+        LocalDateTime now = LocalDateTime.now().withNano(0);
+        LambdaUpdateWrapper<RecycleOrder> u = Wrappers.<RecycleOrder>lambdaUpdate()
+                .eq(RecycleOrder::getId, id)
+                .eq(RecycleOrder::getStatus, RecycleStatus.PENDING)
+                .set(RecycleOrder::getStatus, RecycleStatus.RECEIVED)
+                .set(RecycleOrder::getReceivedTime, now)
+                .set(RecycleOrder::getUpdateTime, now);
+        if (expressCompany != null) {
+            u.set(RecycleOrder::getExpressCompany, blankToNull(expressCompany));
+        }
+        if (trackingNo != null) {
+            u.set(RecycleOrder::getTrackingNo, blankToNull(trackingNo));
+        }
+        int rows = recycleMapper.update(null, u);
+        if (rows == 0) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR, "回收单状态已变化，请刷新后重试");
+        }
+
+        log.info("回收单确认接收: id={} no={} operator={} 快递={} 单号={}",
+                id, existing.getRecycleNo(), me.getRealName(), expressCompany, trackingNo);
     }
 
     /** 删除回收单：仅「已取消」可删，逻辑删除；已收购 / 已退回的单据要留档对账 */

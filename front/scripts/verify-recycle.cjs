@@ -1,8 +1,8 @@
 /**
- * 「回收系统（二手商品回收 / 新增回收单）」E2E 回归。
+ * 「回收系统（二手商品回收列表 / 新增回收单）」E2E 回归。
  *
  * 覆盖：
- *  1. 菜单：「订单管理」下方出现一级目录「回收系统」，含「二手商品回收」与「新增回收单」
+ *  1. 菜单：「订单管理」下方出现一级目录「回收系统」，含「二手商品回收列表」与「新增回收单」
  *  2. 列表页：KPI 统计卡与 /api/recycle/summary 一致
  *  3. 筛选：关键字 / 状态 / 成色 / 重置；排序「收购价从高到低」
  *  4. 操作栏按状态显隐（P 可编辑/确认收货/取消，R 可验货处理，D/J 只读，X 可删除）
@@ -16,6 +16,7 @@
  * 测试数据通过接口建单，结束时能删的走接口删除，其余由外部按 E2E 前缀物理清理。
  */
 const { chromium } = require('playwright-core')
+const fs = require('fs')
 
 const BASE = 'http://localhost:5173'
 const API = 'http://localhost:8080'
@@ -33,6 +34,8 @@ const CUSTOMER_DRAWER = `E2E回收新客-${STAMP}`
 const DRAWER_PHONE = '13800138000'
 const TRACKING_NEW = `SF${STAMP}`
 const REMARK_NEW = `E2E新建备注-${STAMP}`
+const E2E_IMAGE = `/tmp/recycle-e2e-${STAMP}.png`
+fs.writeFileSync(E2E_IMAGE, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lJw9WQAAAABJRU5ErkJggg==', 'base64'))
 
 let failed = 0
 function check(ok, label, extra = '') {
@@ -109,6 +112,7 @@ const money = (n) => `¥${Number(n).toLocaleString('zh-CN', { minimumFractionDig
 
   const id1 = await createByApi(ITEM1, {
     customerId: cust.id,
+    imageUrl: '/uploads/products/43b0f93b-38d8-438e-958c-94d12b66e3c1.jpg',
     itemCondition: 'MISB',
     quantity: 2,
     expectedAmount: 500,
@@ -116,7 +120,7 @@ const money = (n) => `¥${Number(n).toLocaleString('zh-CN', { minimumFractionDig
   })
   const id2 = await createByApi(ITEM2, { itemCondition: 'OPENED', expectedAmount: 480, offerAmount: 420 })
   await transit(id2, { status: 'R' })
-  const id3 = await createByApi(ITEM3, { itemCondition: 'DISPLAYED', offerAmount: 300 })
+  const id3 = await createByApi(ITEM3, { itemCondition: 'DISPLAYED', offerAmount: 300, imageUrl: '/uploads/products/43b0f93b-38d8-438e-958c-94d12b66e3c1.jpg' })
   await transit(id3, { status: 'R' })
   const id4 = await createByApi(ITEM4)
   await transit(id4, { status: 'X' })
@@ -132,13 +136,34 @@ const money = (n) => `¥${Number(n).toLocaleString('zh-CN', { minimumFractionDig
     `${detail1?.data?.customerPhone} / 档案 ${cust.phone || '—'}`
   )
 
+  // 列表接口脱敏：不下发完整电话、只给掩码；图片字段随行返回
+  const listCheck = await api(`/recycle/page?keyword=${encodeURIComponent(CUST_PREFIX)}&page=1&size=10`, {}, adminToken)
+  const apiRow1 = (listCheck?.data?.records || []).find((r) => r.itemName === ITEM1)
+  check(
+    Boolean(apiRow1) &&
+      !('customerPhone' in apiRow1) &&
+      /^\d{3}\*{4}\d{4}$/.test(apiRow1.customerPhoneMasked || ''),
+    '列表接口不下发完整电话，只给打码 customerPhoneMasked',
+    `${apiRow1?.customerPhoneMasked || '—'} / keys=${Object.keys(apiRow1 || {}).filter((k) => k.toLowerCase().includes('phone')).join(',')}`
+  )
+  check(
+    apiRow1?.imageUrl === '/uploads/products/43b0f93b-38d8-438e-958c-94d12b66e3c1.jpg',
+    '列表接口随行返回展示图片 imageUrl',
+    apiRow1?.imageUrl || '—'
+  )
+  check(
+    Boolean(detail1?.data?.customerPhone) && detail1.data.customerPhone === cust.phone,
+    '详情接口返回完整客户电话',
+    detail1?.data?.customerPhone || '—'
+  )
+
   const browser = await chromium.launch({ executablePath: CHROME, headless: true })
   const page = await browser.newPage({ viewport: { width: 1680, height: 1000 } })
   const pageErrors = []
   page.on('pageerror', (e) => pageErrors.push(e.message))
 
   const rowOf = (itemName) => page.locator('.recycle-table .el-table__row', { hasText: itemName }).first()
-  const statusCellOf = async (row) => (await row.locator('td').nth(5).innerText()).trim()
+  const statusCellOf = async (row) => (await row.locator('td').nth(6).innerText()).trim()
   const confirmBox = async (buttonText) => {
     await page.waitForSelector('.el-message-box', { timeout: 6000 })
     await page.locator('.el-message-box__btns button', { hasText: buttonText }).click()
@@ -170,16 +195,16 @@ const money = (n) => `¥${Number(n).toLocaleString('zh-CN', { minimumFractionDig
     const recycleItems = await recycleMenu.locator('.el-menu-item').allInnerTexts()
     check(
       recycleItems.length === 2 &&
-        recycleItems.some((t) => t.includes('二手商品回收')) &&
+        recycleItems.some((t) => t.includes('二手商品回收列表')) &&
         recycleItems.some((t) => t.includes('新增回收单')),
-      '回收系统下有两个菜单：二手商品回收 / 新增回收单',
+      '回收系统下有两个菜单：二手商品回收列表 / 新增回收单',
       recycleItems.map((t) => t.trim()).join(' | ')
     )
 
-    await recycleMenu.locator('.el-menu-item', { hasText: '二手商品回收' }).click()
+    await recycleMenu.locator('.el-menu-item', { hasText: '二手商品回收列表' }).click()
     await page.waitForURL(/\/recycle\/list$/, { timeout: 8000 })
     await page.waitForTimeout(1200)
-    check((await page.locator('.page-title').innerText()).includes('二手商品回收'), '进入二手商品回收列表页')
+    check((await page.locator('.page-title').innerText()).includes('二手商品回收列表'), '进入二手商品回收列表页')
 
     /* ---------- 2. KPI ---------- */
     const summaryBody = await api('/recycle/summary', {}, adminToken)
@@ -258,6 +283,42 @@ const money = (n) => `¥${Number(n).toLocaleString('zh-CN', { minimumFractionDig
     const row4 = rowOf(ITEM4)
     check((await row4.locator('[aria-label="删除回收单"]').count()) === 1, '已取消行有「删除回收单」')
 
+    /* ---------- 4.1 展示图片列 + 客户手机号打码 / 小眼睛 ---------- */
+    const headers = (await page.locator('.recycle-table .el-table__header th .cell').allInnerTexts()).map((t) => t.trim())
+    check(
+      headers.indexOf('回收单号') === 0 && headers.indexOf('展示图片') === 1 && headers.indexOf('客户') === 2,
+      '列顺序：回收单号 → 展示图片 → 客户 → 回收商品 …',
+      headers.join(' | ')
+    )
+    check((await row1.locator('.thumb').count()) === 1, '展示图片列显示缩略图')
+    check((await row1.locator('.phone-line').count()) === 1, '客户列只渲染打码号码（不放眼睛按钮）')
+    const fullPhone1 = detail1?.data?.customerPhone
+    const maskedPhone1 = (await row1.locator('.phone-text').innerText()).trim()
+    check(
+      /^\d{3}\*{4}\d{4}$/.test(maskedPhone1),
+      '客户手机号默认打码展示',
+      maskedPhone1
+    )
+    const phoneEye1 = row1.locator('.op-icon.phone-eye')
+    check(
+      (await row1.locator('.eye-btn').count()) === 0 && (await phoneEye1.count()) === 1,
+      '查看手机号的小眼睛在操作列（客户列无眼睛）'
+    )
+    if (fullPhone1) {
+      await phoneEye1.click()
+      await page.waitForTimeout(600)
+      const shownPhone = (await row1.locator('.phone-text').innerText()).trim()
+      check(shownPhone === fullPhone1 && !shownPhone.includes('*'), '点操作栏小眼睛显示完整手机号', shownPhone)
+      await phoneEye1.click()
+      await page.waitForTimeout(300)
+      check((await row1.locator('.phone-text').innerText()).trim() === maskedPhone1, '再点小眼睛恢复打码')
+    }
+    await row1.locator('.thumb').click()
+    await page.waitForTimeout(500)
+    check((await page.locator('.el-image-viewer__wrapper').count()) === 1, '点击缩略图打开图片大图预览')
+    await page.locator('.el-image-viewer__close').click()
+    await page.waitForTimeout(400)
+
     /* ---------- 5. 状态流转 ---------- */
     // 5.1 确认收货 P → R
     await row1.locator('[aria-label="确认收货"]').click()
@@ -329,6 +390,7 @@ const money = (n) => `¥${Number(n).toLocaleString('zh-CN', { minimumFractionDig
     check(drawerText.includes('已退回：E2E压损-'), '详情抽屉显示已退回原因提示')
     check(drawerText.includes('流程说明') && drawerText.includes('二次上架'), '详情抽屉带流程说明')
     check(drawerText.includes(CUST_PREFIX) && drawerText.includes(ITEM3), '详情抽屉展示客户与回收商品')
+    check((await drawer.locator('.detail-img').count()) === 1, '详情抽屉展示展示图片')
     await page.keyboard.press('Escape')
     await page.waitForTimeout(500)
 
@@ -455,7 +517,9 @@ const money = (n) => `¥${Number(n).toLocaleString('zh-CN', { minimumFractionDig
       await page.locator('input[placeholder="如：顺丰速运"]').fill('顺丰速运')
       await page.locator('input[placeholder="客户寄到工作室的运单号，可空"]').fill(TRACKING_NEW)
       await page.locator('textarea').fill(REMARK_NEW)
-      await page.waitForTimeout(300)
+      await page.locator('.image-uploader input[type=file]').setInputFiles(E2E_IMAGE)
+      await page.waitForSelector('.image-uploader .el-image img', { timeout: 8000 })
+      await page.waitForTimeout(400)
     }
 
     await fillCreateDetails()
@@ -464,6 +528,13 @@ const money = (n) => `¥${Number(n).toLocaleString('zh-CN', { minimumFractionDig
     check(panelText.includes(CUSTOMER_DRAWER) && panelText.includes(ITEM_NEW), '摘要面板实时显示客户与商品')
     check(panelText.includes('全新未拆') && panelText.includes('3 件'), '摘要面板显示成色与件数', panelText.match(/成色[^件]*件/)?.[0] || '')
     check(panelText.includes('¥900.00') && panelText.includes('¥700.00'), '摘要面板显示期望价与初估报价')
+    const uploadedSrc = await page.locator('.image-uploader .el-image img').getAttribute('src')
+    check(
+      Boolean(uploadedSrc && uploadedSrc.startsWith('/uploads/products/')),
+      '建单页上传展示图片并显示预览',
+      uploadedSrc || '—'
+    )
+    check((await page.locator('.summary-thumb').count()) === 1, '摘要面板同步显示展示图片缩略图')
     check((await page.locator('.summary-pay').innerText()).includes('¥700.00'), '摘要底部初估报价大字显示 ¥700.00')
 
     // 8.5 重置
@@ -474,6 +545,7 @@ const money = (n) => `¥${Number(n).toLocaleString('zh-CN', { minimumFractionDig
         (await phoneInput.inputValue()) === '' &&
         !(await page.locator('.customer-select').innerText()).includes(CUSTOMER_DRAWER) &&
         (await page.locator('.item-name-input input').inputValue()) === '' &&
+        (await page.locator('.image-uploader .image-empty').count()) === 1 &&
         (await page.locator('.create-layout .el-input-number input').nth(0).inputValue()) === '1',
       '重置清空表单（客户 / 商品 / 件数恢复 1）'
     )
@@ -501,11 +573,20 @@ const money = (n) => `¥${Number(n).toLocaleString('zh-CN', { minimumFractionDig
     const created = createdPage?.data?.records?.[0]
     check(Boolean(created), '新增回收单已落库', created?.recycleNo || '')
     if (created) {
+      const createdDetail = (await api(`/recycle/${created.id}`, {}, adminToken))?.data
+      check(
+        createdDetail?.customerPhone === DRAWER_PHONE &&
+          Boolean(createdDetail?.imageUrl && createdDetail.imageUrl.startsWith('/uploads/products/')),
+        '详情接口返回完整客户电话与展示图片',
+        createdDetail?.customerPhone || '—'
+      )
       check(/^RC\d{12}$/.test(created.recycleNo), '回收单号自动生成 RC+日期+4位', created.recycleNo)
       check(
         created.customerId === drawerCustomer?.id &&
           created.customerName === CUSTOMER_DRAWER &&
-          created.customerPhone === DRAWER_PHONE &&
+          !('customerPhone' in created) &&
+          created.customerPhoneMasked === '138****8000' &&
+          Boolean(created.imageUrl && created.imageUrl.startsWith('/uploads/products/')) &&
           created.itemCondition === 'MISB' &&
           created.quantity === 3 &&
           Number(created.expectedAmount) === 900 &&
@@ -513,7 +594,7 @@ const money = (n) => `¥${Number(n).toLocaleString('zh-CN', { minimumFractionDig
           created.expressCompany === '顺丰速运' &&
           created.trackingNo === TRACKING_NEW &&
           created.remark === REMARK_NEW,
-        '落库字段与表单一致（关联客户 ID / 姓名 / 电话 / 商品明细）',
+        '落库字段与表单一致（关联客户 / 打码电话 / 展示图片 / 商品明细）',
         `${created.itemConditionText} × ${created.quantity}`
       )
       check(created.status === 'P' && created.statusText === '待收货', '新单初始状态为待收货')
@@ -526,7 +607,19 @@ const money = (n) => `¥${Number(n).toLocaleString('zh-CN', { minimumFractionDig
       await keywordInput.fill(CUSTOMER_DRAWER)
       await clickSearch()
       await page.waitForTimeout(800)
-      await rowOf(ITEM_NEW).locator('[aria-label="编辑回收单"]').click()
+      const newRow = rowOf(ITEM_NEW)
+      check((await newRow.locator('.thumb').count()) === 1, '新单在列表显示展示图片')
+      const newMasked = (await newRow.locator('.phone-text').innerText()).trim()
+      check(newMasked === '138****8000', '新单客户手机号列表打码', newMasked)
+      await newRow.locator('.op-icon.phone-eye').click()
+      await page.waitForTimeout(600)
+      check(
+        (await newRow.locator('.phone-text').innerText()).trim() === DRAWER_PHONE,
+        '新单点操作栏小眼睛查看完整手机号'
+      )
+      await newRow.locator('.op-icon.phone-eye').click()
+      await page.waitForTimeout(300)
+      await newRow.locator('[aria-label="编辑回收单"]').click()
       await page.waitForURL(new RegExp(`/recycle/create\\?id=${createdId}$`), { timeout: 8000 })
       await page.waitForTimeout(1000)
       check((await page.locator('.page-title').innerText()).includes('编辑回收单'), '列表编辑按钮进入编辑页（带 ?id=）')
@@ -535,6 +628,12 @@ const money = (n) => `¥${Number(n).toLocaleString('zh-CN', { minimumFractionDig
       check((await nameInput.inputValue()) === CUSTOMER_DRAWER, '编辑页回填客户姓名')
       check((await page.locator('.item-name-input input').inputValue()) === ITEM_NEW, '编辑页回填商品名称')
       check((await page.locator('.condition-select').innerText()).includes('全新未拆'), '编辑页回填成色')
+      const editImgSrc = await page.locator('.image-uploader .el-image img').getAttribute('src')
+      check(
+        Boolean(editImgSrc && editImgSrc.startsWith('/uploads/products/')),
+        '编辑页回填展示图片预览',
+        editImgSrc || '—'
+      )
 
       const offerInput = page.locator('.create-layout .el-input-number input').nth(2)
       await offerInput.fill('750')
@@ -551,8 +650,9 @@ const money = (n) => `¥${Number(n).toLocaleString('zh-CN', { minimumFractionDig
           Number(edited.offerAmount) === 750 &&
           edited.remark === `${REMARK_NEW}-已改` &&
           edited.recycleNo === created.recycleNo &&
+          Boolean(edited.imageUrl && edited.imageUrl.startsWith('/uploads/products/')) &&
           edited.status === 'P',
-        '编辑后初估报价与备注更新，单号与状态不变'
+        '编辑后初估报价与备注更新，单号、展示图片与状态不变'
       )
     }
 

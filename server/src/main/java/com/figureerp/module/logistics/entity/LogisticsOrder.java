@@ -28,6 +28,20 @@ public class LogisticsOrder extends BaseEntity {
     /** 快递运单号，手填，可空 */
     private String waybillNo;
 
+    /**
+     * 来源类型：S 销售订单 / T 转储（预留） / 空 = 手工单或历史单。
+     * <p>
+     * 物流单不再凭空录入：销售单在物流列表点「发货物流」时生成，并回写来源单号；
+     * 手工单只保留历史兼容（页面不再提供独立新增入口）。
+     */
+    private String sourceType;
+
+    /** 来源单据 id（sales_order.id 等），可空 */
+    private Long sourceId;
+
+    /** 来源单号快照，如 SO202612010001 */
+    private String sourceNo;
+
     /** C 已创建 / T 运输中 / A 已到达 / X 已取消 */
     private String status;
 

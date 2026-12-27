@@ -7,6 +7,8 @@ export interface AuctionOrder {
   id: number
   /** 拍卖单号：AU + yyyyMMdd + 4 位 */
   auctionNo: string
+  /** 拍品展示图片 URL（单张，可空） */
+  imageUrl?: string | null
   /** 直播场次说明，如「抖音直播 · 12月20日晚场」 */
   auctionSession?: string | null
   /** 成交时间（ISO 字符串） */
@@ -19,8 +21,10 @@ export interface AuctionOrder {
   productCode?: string | null
   /** 是否二手拍品（默认 true） */
   secondHand: boolean
-  /** 二手拍品成色：MISB / OPENED / DISPLAYED / DAMAGED，全新为空 */
-  itemCondition?: string | null
+  /** 产品状态编码列表（多选，可空）：MISB / OPENED / DISPLAYED / DAMAGED */
+  productStatuses?: string[]
+  /** 产品状态中文名列表（顺序与编码一致） */
+  productStatusTexts?: string[]
   /** 一口价（元） */
   price: number
   /** 件数（通常 1 件） */
@@ -30,7 +34,10 @@ export interface AuctionOrder {
   /** 关联大客户 id，为空表示散客买家 */
   customerId?: number | null
   customerName: string
+  /** 完整手机号：仅详情接口返回（列表接口恒为 null / 不下发） */
   customerPhone?: string | null
+  /** 打码手机号，如 138****8001（列表与详情均返回） */
+  customerPhoneMasked?: string | null
   /** 发货仓库 id（warehouse.id，即发货地址） */
   warehouseId?: number | null
   /** 发货仓库名称 */
@@ -52,8 +59,6 @@ export interface AuctionOrder {
   remark?: string | null
   /** 二手 / 全新 */
   secondHandText?: string | null
-  /** 成色中文，全新为空 */
-  itemConditionText?: string | null
   createTime?: string
   updateTime?: string
   canEdit?: boolean
@@ -81,6 +86,8 @@ export interface AuctionOrderQueryParams {
 export interface AuctionOrderSaveParams {
   /** 留空自动生成 AU + yyyyMMdd + 4 位；编辑时保持原值 */
   auctionNo?: string
+  /** 拍品展示图片 URL（单张），可空；传空清空 */
+  imageUrl?: string | null
   auctionSession?: string
   /** 成交时间，yyyy-MM-dd HH:mm:ss */
   auctionTime: string
@@ -88,8 +95,8 @@ export interface AuctionOrderSaveParams {
   productName: string
   productCode?: string
   secondHand: boolean
-  /** 仅二手需要；全新传了后端会清空 */
-  itemCondition?: string
+  /** 产品状态多选（可空）：MISB / OPENED / DISPLAYED / DAMAGED */
+  productStatuses?: string[]
   price: number
   quantity: number
   customerId?: number | null

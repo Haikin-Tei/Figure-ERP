@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.EqualsAndHashCode;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 
 /**
  * 转储单明细：一行 = 一款手办 + 数量 + 结转单位成本。
@@ -45,4 +46,11 @@ public class TransferItem extends BaseEntity {
 
     /** 排序号 */
     private Integer sortNo;
+
+    /**
+     * 源库位「最近入库时间」快照。
+     * <p>转储只是库内移库，不产生新的入库：完成时把源库位的时间带到目标库存行，
+     * 同时存在明细上，作废回滚重建源行时按它还原，库位明细的「最近入库 / 在库时间」不会消失。</p>
+     */
+    private LocalDateTime lastInboundTime;
 }

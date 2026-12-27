@@ -1,5 +1,6 @@
 package com.figureerp.module.customer.converter;
 
+import com.figureerp.common.util.PrivacyUtil;
 import com.figureerp.module.customer.constant.CustomerStatus;
 import com.figureerp.module.customer.dto.CustomerOrderStat;
 import com.figureerp.module.customer.entity.KeyCustomer;
@@ -110,23 +111,7 @@ public final class KeyCustomerConverter {
      * 保留 {@code +86 } 前缀后按 11 位掩码；不足 7 位（很少见）只留首位；没有数字返回 {@code ****}。
      */
     static String maskPhone(String phone) {
-        if (!StringUtils.hasText(phone)) {
-            return null;
-        }
-        String raw = phone.trim();
-        String digits = raw.replaceAll("[^0-9]", "");
-        if (digits.isEmpty()) {
-            return "****";
-        }
-        String prefix = "";
-        if ((raw.startsWith("+86") || digits.startsWith("86")) && digits.length() == 13) {
-            prefix = "+86 ";
-            digits = digits.substring(2);
-        }
-        if (digits.length() < 7) {
-            return prefix + digits.charAt(0) + "****";
-        }
-        return prefix + digits.substring(0, 3) + "****" + digits.substring(digits.length() - 4);
+        return PrivacyUtil.maskPhone(phone);
     }
 
     /**

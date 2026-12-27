@@ -16,6 +16,8 @@
       <p class="page-desc">
         汇总各渠道（拼多多、抖音直播、微信小程序、淘宝 / 天猫、京东、小红书、微信私域、线下门店）卖出的手办订单。
         金额按商品明细重算：实付 = 商品金额 + 运费 − 优惠；状态流转「待发货 → 已发货 → 已完成」，待发货 / 已发货可取消。
+        录单选择商品会带出建议零售价作为单价，可改价（同一商品也可拆成多行不同价格）；明细单价低于建议零售价的订单会进入「待审批」，主管审批通过后才转为「待发货」。
+        客户手机号默认打码，点操作栏眼睛可查看完整号码。
       </p>
 
       <!-- 关键指标 -->
@@ -24,6 +26,11 @@
           <div class="kpi-label">订单总数</div>
           <div class="kpi-value">{{ summary.total }}<span class="kpi-unit">单</span></div>
           <div class="kpi-sub">全部渠道累计</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">待审批</div>
+          <div class="kpi-value tone-red">{{ summary.pendingApproval }}<span class="kpi-unit">单</span></div>
+          <div class="kpi-sub">低于零售价，待主管审批</div>
         </div>
         <div class="kpi">
           <div class="kpi-label">待发货</div>
@@ -72,7 +79,7 @@
 
       <!-- 表格 -->
       <el-table v-loading="loading" :data="list" stripe border row-key="id" class="order-table">
-        <el-table-column label="订单号 / 下单时间" min-width="196">
+        <el-table-column label="订单号 / 下单时间" min-width="160">
           <template #default="{ row }">
             <div class="name-cell">
               <span class="w-name">{{ row.orderNo }}</span>
@@ -81,7 +88,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="渠道" width="120">
+        <el-table-column label="渠道" width="96">
           <template #default="{ row }">
             <el-tag :type="channelTagType(row.channel)" effect="light" size="small">
               {{ row.channelText }}
@@ -89,19 +96,19 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="客户" min-width="158">
+        <el-table-column label="客户" min-width="130">
           <template #default="{ row }">
             <div class="name-cell">
               <span class="customer-line">
                 <span>{{ row.customerName || '—' }}</span>
                 <el-tag v-if="row.customerId" size="small" type="primary" effect="plain">大客户</el-tag>
               </span>
-              <span class="muted">{{ row.customerPhone || '未留电话' }}</span>
+              <span class="muted phone-text">{{ revealedPhones[row.id] || row.customerPhoneMasked || '未留电话' }}</span>
             </div>
           </template>
         </el-table-column>
 
-        <el-table-column label="货物" min-width="200">
+        <el-table-column label="货物" min-width="150">
           <template #default="{ row }">
             <div class="name-cell">
               <span class="ellipsis" :title="row.productSummary">{{ row.productSummary || '—' }}</span>
@@ -110,30 +117,84 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="金额" width="150" align="right">
+        <el-table-column label="金额" width="132" align="right">
           <template #default="{ row }">
             <div class="name-cell amount-cell">
               <span class="amount">{{ money(row.payAmount) }}</span>
               <span class="muted">商品 {{ money(row.itemAmount) }}</span>
+              <span v-if="row.belowRetail" class="retail-flag">低于零售价</span>
             </div>
           </template>
         </el-table-column>
 
-        <el-table-column label="状态" width="96" align="center">
+        <el-table-column label="状态" width="84" align="center">
           <template #default="{ row }">
             <el-tag :type="statusTagType(row.status)" effect="light" size="small">{{ row.statusText }}</el-tag>
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="152" align="center" fixed="right">
+        <el-table-column label="操作" width="176" align="center" fixed="right">
           <template #default="{ row }">
             <div class="op-bar">
+              <el-tooltip
+                :content="
+                  !row.customerPhoneMasked
+                    ? '该客户未留电话'
+                    : revealedPhones[row.id]
+                      ? '隐藏完整手机号'
+                      : '查看完整手机号'
+                "
+                placement="top"
+                :show-after="200"
+              >
+                <el-button
+                  class="op-icon phone-eye"
+                  :class="{ active: !!revealedPhones[row.id] }"
+                  circle
+                  text
+                  :loading="phoneLoadingId === row.id"
+                  :disabled="!row.customerPhoneMasked"
+                  :aria-label="revealedPhones[row.id] ? '隐藏手机号' : '查看手机号'"
+                  @click="togglePhone(row)"
+                >
+                  <el-icon>
+                    <Hide v-if="revealedPhones[row.id]" />
+                    <View v-else />
+                  </el-icon>
+                </el-button>
+              </el-tooltip>
               <el-tooltip content="查看详情" placement="top" :show-after="200">
                 <el-button class="op-icon" circle text aria-label="查看详情" @click="openDetail(row)">
-                  <el-icon><View /></el-icon>
+                  <el-icon><Document /></el-icon>
                 </el-button>
               </el-tooltip>
               <template v-if="canWrite">
+                <template v-if="row.canApprove">
+                  <el-tooltip content="审批通过（转待发货）" placement="top" :show-after="200">
+                    <el-button
+                      class="op-icon"
+                      circle
+                      text
+                      type="success"
+                      aria-label="审批通过"
+                      @click="handleApprove(row, true)"
+                    >
+                      <el-icon><CircleCheck /></el-icon>
+                    </el-button>
+                  </el-tooltip>
+                  <el-tooltip content="审批驳回" placement="top" :show-after="200">
+                    <el-button
+                      class="op-icon"
+                      circle
+                      text
+                      type="danger"
+                      aria-label="审批驳回"
+                      @click="handleApprove(row, false)"
+                    >
+                      <el-icon><CircleClose /></el-icon>
+                    </el-button>
+                  </el-tooltip>
+                </template>
                 <el-tooltip v-if="row.canEdit" content="编辑订单" placement="top" :show-after="200">
                   <el-button class="op-icon" circle text type="primary" aria-label="编辑订单" @click="openEdit(row)">
                     <el-icon><EditPen /></el-icon>
@@ -356,9 +417,13 @@
               </template>
             </el-table-column>
 
-            <el-table-column label="单价（元）" width="128">
+            <el-table-column label="单价（元）" width="136">
               <template #default="{ row }">
                 <el-input-number v-model="row.unitPrice" :min="0" :precision="2" :step="10" :controls="false" style="width: 100%" />
+                <div v-if="row.retailPrice != null" class="retail-ref" :class="{ low: isRowBelowRetail(row) }">
+                  <span>零售价 ¥{{ Number(row.retailPrice).toFixed(2) }}</span>
+                  <span v-if="isRowBelowRetail(row)" class="low-tag">低于零售价</span>
+                </div>
               </template>
             </el-table-column>
 
@@ -379,35 +444,39 @@
             </el-table-column>
           </el-table>
 
-          <div class="items-summary">
-            <div class="sum-field">
-              <span>运费</span>
-              <el-input-number v-model="form.freightAmount" :min="0" :precision="2" :step="1" :controls="false" style="width: 110px" />
+              <div class="items-summary">
+                <div class="sum-field">
+                  <span>运费</span>
+                  <el-input-number v-model="form.freightAmount" :min="0" :precision="2" :step="1" :controls="false" style="width: 110px" />
+                </div>
+                <div class="sum-field">
+                  <span>优惠</span>
+                  <el-input-number v-model="form.discountAmount" :min="0" :precision="2" :step="10" :controls="false" style="width: 110px" />
+                </div>
+                <div class="sum-field">
+                  <span>商品金额</span>
+                  <b>{{ money(itemTotal) }}</b>
+                </div>
+                <div class="sum-field">
+                  <span>实付</span>
+                  <b class="sum-pay">{{ money(payPreview) }}</b>
+                </div>
+              </div>
+              <div v-if="needsApproval" class="approval-hint">
+                <el-icon><WarningFilled /></el-icon>
+                <span>订单含低于建议零售价的明细，保存后将进入「待审批」，主管审批通过后才转为「待发货」。</span>
+              </div>
             </div>
-            <div class="sum-field">
-              <span>优惠</span>
-              <el-input-number v-model="form.discountAmount" :min="0" :precision="2" :step="10" :controls="false" style="width: 110px" />
-            </div>
-            <div class="sum-field">
-              <span>商品金额</span>
-              <b>{{ money(itemTotal) }}</b>
-            </div>
-            <div class="sum-field">
-              <span>实付</span>
-              <b class="sum-pay">{{ money(payPreview) }}</b>
-            </div>
-          </div>
-        </div>
 
-        <el-form-item label="备注" prop="remark" class="remark-item">
-          <el-input
-            v-model="form.remark"
-            type="textarea"
-            :rows="2"
-            maxlength="500"
-            show-word-limit
-            placeholder="如：买家要求发顺丰、赠品已附"
-          />
+            <el-form-item label="备注" prop="remark" class="remark-item">
+              <el-input
+                v-model="form.remark"
+                type="textarea"
+                :rows="2"
+                maxlength="500"
+                show-word-limit
+                placeholder="如：买家要求发顺丰、赠品已附"
+              />
         </el-form-item>
       </el-form>
 
@@ -446,12 +515,18 @@
           </el-descriptions-item>
           <el-descriptions-item label="发货时间">{{ formatTime(detail.shipTime) }}</el-descriptions-item>
           <el-descriptions-item label="完成时间">{{ formatTime(detail.finishTime) }}</el-descriptions-item>
+          <el-descriptions-item v-if="detail.status === 'W'" label="审批状态" :span="2">
+            <span class="pending-approval-text">含低于建议零售价的明细，等待主管审批</span>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="detail.approveUserName" label="审批人">{{ detail.approveUserName }}</el-descriptions-item>
+          <el-descriptions-item v-if="detail.approveUserName" label="审批时间">{{ formatTime(detail.approveTime) }}</el-descriptions-item>
+          <el-descriptions-item v-if="detail.approveRemark" label="审批意见" :span="2">{{ detail.approveRemark }}</el-descriptions-item>
           <el-descriptions-item label="创建时间" :span="2">{{ formatTime(detail.createTime) }}</el-descriptions-item>
         </el-descriptions>
 
         <div class="detail-section-title">商品明细</div>
         <el-table :data="detail.items || []" border size="small">
-          <el-table-column label="商品" min-width="180">
+          <el-table-column label="商品" min-width="170">
             <template #default="{ row }">
               <div class="name-cell">
                 <span>{{ row.productName }}</span>
@@ -459,11 +534,24 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="单价" width="100" align="right">
-            <template #default="{ row }">{{ money(row.unitPrice) }}</template>
+          <el-table-column label="单价" width="104" align="right">
+            <template #default="{ row }">
+              <div class="detail-price">
+                <span>{{ money(row.unitPrice) }}</span>
+                <span v-if="row.belowRetail" class="low-tag">低于零售价</span>
+              </div>
+            </template>
           </el-table-column>
-          <el-table-column label="件数" width="70" align="center" prop="quantity" />
-          <el-table-column label="小计" width="106" align="right">
+          <el-table-column label="建议零售价" width="104" align="right">
+            <template #default="{ row }">
+              <span v-if="row.retailPrice !== null && row.retailPrice !== undefined">
+                {{ money(row.retailPrice) }}
+              </span>
+              <span v-else class="muted">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="件数" width="66" align="center" prop="quantity" />
+          <el-table-column label="小计" width="100" align="right">
             <template #default="{ row }">{{ money(row.amount) }}</template>
           </el-table-column>
         </el-table>
@@ -482,16 +570,20 @@ import {
   CircleCheck,
   CircleClose,
   Delete,
+  Document,
   EditPen,
+  Hide,
   MoreFilled,
   Plus,
   Refresh,
   Search,
   Tickets,
   Van,
-  View
+  View,
+  WarningFilled
 } from '@element-plus/icons-vue'
 import {
+  approveSalesOrderApi,
   changeSalesOrderStatusApi,
   createSalesOrderApi,
   deleteSalesOrderApi,
@@ -530,7 +622,7 @@ const statusOptions = computed(() =>
 
 /* ==================== 统计 ==================== */
 
-const summary = ref<SalesOrderSummary>({ total: 0, pending: 0, monthOrders: 0, monthAmount: 0 })
+const summary = ref<SalesOrderSummary>({ total: 0, pending: 0, pendingApproval: 0, monthOrders: 0, monthAmount: 0 })
 
 /* ==================== 列表 ==================== */
 
@@ -564,6 +656,8 @@ async function fetchList() {
     const data = await pageSalesOrdersApi(params)
     list.value = data.records
     total.value = data.total
+    // 重新拉列表后恢复打码：已展开的完整手机号不保留，避免旁人看到
+    revealedPhones.value = {}
   } catch {
     list.value = []
     total.value = 0
@@ -587,7 +681,7 @@ async function fetchDicts() {
     statusDict.value = data.statuses || {}
   } catch {
     // 兜底：字典接口挂了也要能看清状态，不能让整页空白
-    statusDict.value = { P: '待发货', S: '已发货', D: '已完成', X: '已取消' }
+    statusDict.value = { P: '待发货', W: '待审批', S: '已发货', D: '已完成', R: '已驳回', X: '已取消' }
   }
 }
 
@@ -622,6 +716,8 @@ interface ItemRow {
   productName: string
   productCode: string
   unitPrice: number
+  /** 商品建议零售价快照（用于改价提示与低价审批预览）；无零售价 / 未建档为 null */
+  retailPrice: number | null
   quantity: number
 }
 
@@ -800,7 +896,7 @@ const rules: FormRules = {
 }
 
 function emptyItem(): ItemRow {
-  return { productId: null, productName: '', productCode: '', unitPrice: 0, quantity: 1 }
+  return { productId: null, productName: '', productCode: '', unitPrice: 0, retailPrice: null, quantity: 1 }
 }
 
 function addItem() {
@@ -816,6 +912,17 @@ function itemSubtotal(row: ItemRow) {
   const qty = Number(row.quantity) || 0
   return Math.round(price * qty * 100) / 100
 }
+
+/** 单行是否低于商品建议零售价（零售价有值且 > 0 才参与比较） */
+function isRowBelowRetail(row: ItemRow) {
+  const retail = row.retailPrice
+  return retail !== null && retail !== undefined && Number(retail) > 0 && Number(row.unitPrice) < Number(retail)
+}
+
+/** 含任一低于建议零售价的已填明细 → 保存后进入待审批（与后端判定口径一致，最终以后端为准） */
+const needsApproval = computed(() =>
+  form.items.some((row) => row.productName.trim().length > 0 && isRowBelowRetail(row))
+)
 
 /** 商品金额合计（前端只用于弹窗内的即时预览，落库金额仍以后端重算为准） */
 const itemTotal = computed(() => form.items.reduce((sum, row) => sum + itemSubtotal(row), 0))
@@ -866,15 +973,27 @@ function optionsForRow(row: ItemRow) {
   return productOptions.value
 }
 
-/** 选中商品后把名称 / SKU 回填到当前行，价格仍由人手填（商品档案不带售价） */
+/**
+ * 选中商品后回填名称 / SKU，并把商品档案的「建议零售价」带出为成交单价。
+ * <p>
+ * 单价仍可直接改（低于零售价会提示并触发审批）；同一商品可重复选多行（例如一单里
+ * 一款卖 899、另一款同款卖 799），所以这里不做任何去重。清空关联商品时只清零售价基准，
+ * 名称与已填单价保留。
+ */
 function handlePickProduct(row: ItemRow) {
   if (!row.productId) {
+    row.retailPrice = null
     return
   }
   const product = optionsForRow(row).find((p) => p.id === row.productId)
   if (!product) return
   row.productName = product.name
   row.productCode = product.code || ''
+  const retail = product.retailPrice ?? null
+  row.retailPrice = retail
+  if (retail !== null && Number(retail) > 0) {
+    row.unitPrice = Number(retail)
+  }
 }
 
 function resetForm() {
@@ -916,7 +1035,8 @@ function openEdit(row: SalesOrder) {
   form.channel = row.channel
   form.orderTime = formatTime(row.orderTime)
   form.customerName = row.customerName || ''
-  form.customerPhone = row.customerPhone || ''
+  // 列表接口不下发完整手机号：先留空，等详情接口回来再回填，避免保存时把原电话冲掉
+  form.customerPhone = ''
   form.customerId = row.customerId ?? null
   form.warehouseId = row.warehouseId ?? null
   if (row.warehouseId) {
@@ -944,7 +1064,7 @@ function openEdit(row: SalesOrder) {
     const picked: KeyCustomerOption = {
       id: form.customerId,
       name: form.customerName || `客户 #${form.customerId}`,
-      phone: form.customerPhone
+      phone: ''
     }
     customerCache.value = { ...customerCache.value, [picked.id]: picked }
     customerOptions.value = [picked]
@@ -954,11 +1074,23 @@ function openEdit(row: SalesOrder) {
   getSalesOrderApi(row.id)
     .then((data) => {
       if (editingId.value !== row.id) return
+      // 详情接口才带完整客户电话：回填表单与已选大客户选项
+      form.customerPhone = data.customerPhone || ''
+      if (form.customerId) {
+        const picked: KeyCustomerOption = {
+          id: form.customerId,
+          name: data.customerName || form.customerName || `客户 #${form.customerId}`,
+          phone: data.customerPhone || ''
+        }
+        customerCache.value = { ...customerCache.value, [picked.id]: picked }
+        customerOptions.value = [picked]
+      }
       form.items = (data.items || []).map((item) => ({
         productId: item.productId ?? null,
         productName: item.productName,
         productCode: item.productCode || '',
         unitPrice: Number(item.unitPrice) || 0,
+        retailPrice: item.retailPrice ?? null,
         quantity: Number(item.quantity) || 1
       }))
       if (form.items.length === 0) form.items = [emptyItem()]
@@ -1011,12 +1143,13 @@ async function handleSubmit() {
 
   submitting.value = true
   try {
+    const willApprove = needsApproval.value
     if (editingId.value) {
       await updateSalesOrderApi(editingId.value, payload)
-      ElMessage.success('保存成功')
+      ElMessage.success(willApprove ? '保存成功，订单已重新进入待审批' : '保存成功')
     } else {
       await createSalesOrderApi(payload)
-      ElMessage.success('新增成功')
+      ElMessage.success(willApprove ? '已保存，订单已提交审批（待审批）' : '新增成功')
     }
     dialogVisible.value = false
     await refreshAll()
@@ -1024,6 +1157,51 @@ async function handleSubmit() {
     /* 错误提示由请求拦截器统一弹出 */
   } finally {
     submitting.value = false
+  }
+}
+
+/* ==================== 低价单审批：通过 / 驳回 ==================== */
+
+async function handleApprove(row: SalesOrder, approved: boolean) {
+  let remark: string | undefined
+  try {
+    if (approved) {
+      const result = await ElMessageBox.prompt(
+        `确认审批通过订单「${row.orderNo}」？明细含低于建议零售价的成交价，通过后转为「待发货」。`,
+        '审批通过',
+        {
+          confirmButtonText: '通过',
+          cancelButtonText: '取消',
+          inputPlaceholder: '审批意见（可空）',
+          inputValue: '',
+          type: 'success'
+        }
+      )
+      remark = (result as { value?: string }).value?.trim() || undefined
+    } else {
+      const result = await ElMessageBox.prompt(
+        `确认驳回订单「${row.orderNo}」？驳回后订单变为「已驳回」，不再继续流转。`,
+        '审批驳回',
+        {
+          confirmButtonText: '驳回',
+          cancelButtonText: '取消',
+          inputPlaceholder: '请填写驳回原因（必填）',
+          inputValue: '',
+          type: 'warning',
+          inputValidator: (value: string) => (value && value.trim() ? true : '请填写驳回原因')
+        }
+      )
+      remark = (result as { value?: string }).value?.trim() || ''
+    }
+  } catch {
+    return
+  }
+  try {
+    await approveSalesOrderApi(row.id, approved, remark)
+    ElMessage.success(approved ? '已审批通过，订单转为待发货' : '已驳回该订单')
+    await Promise.all([fetchList(), fetchSummary()])
+  } catch {
+    /* 拦截器已提示 */
   }
 }
 
@@ -1087,6 +1265,35 @@ async function handleDelete(row: SalesOrder) {
   }
 }
 
+/* ==================== 客户手机号：点操作栏眼睛查看 / 隐藏 ==================== */
+
+/** 已展开完整手机号的记录：id → 完整号码（列表接口不下发明文，需要时调详情接口取） */
+const revealedPhones = ref<Record<number, string>>({})
+const phoneLoadingId = ref<number | null>(null)
+
+async function togglePhone(row: SalesOrder) {
+  if (revealedPhones.value[row.id]) {
+    const next = { ...revealedPhones.value }
+    delete next[row.id]
+    revealedPhones.value = next
+    return
+  }
+  if (!row.customerPhoneMasked) return
+  phoneLoadingId.value = row.id
+  try {
+    const detail = await getSalesOrderApi(row.id)
+    if (detail.customerPhone) {
+      revealedPhones.value = { ...revealedPhones.value, [row.id]: detail.customerPhone }
+    } else {
+      ElMessage.info('该客户未留电话')
+    }
+  } catch {
+    /* 错误提示由请求拦截器统一弹出 */
+  } finally {
+    phoneLoadingId.value = null
+  }
+}
+
 /* ==================== 详情 ==================== */
 
 const detailVisible = ref(false)
@@ -1105,9 +1312,11 @@ async function openDetail(row: SalesOrder) {
 /* ==================== 展示辅助 ==================== */
 
 const STATUS_TAG: Record<string, 'primary' | 'success' | 'info' | 'warning' | 'danger'> = {
+  W: 'danger',
   P: 'warning',
   S: 'primary',
   D: 'success',
+  R: 'danger',
   X: 'info'
 }
 
@@ -1206,10 +1415,10 @@ onMounted(() => {
   line-height: 1.6;
 }
 
-/* 指标卡 */
+/* 指标卡（5 列：订单总数 / 待审批 / 待发货 / 本月订单 / 本月销售额） */
 .kpi-row {
   display: grid;
-  grid-template-columns: repeat(4, minmax(150px, 1fr));
+  grid-template-columns: repeat(5, minmax(140px, 1fr));
   gap: 12px;
   margin-bottom: 18px;
 }
@@ -1244,6 +1453,10 @@ onMounted(() => {
   color: #e6a23c;
 }
 
+.kpi-value.tone-red {
+  color: #f56c6c;
+}
+
 .kpi-unit {
   font-size: 12px;
   font-weight: 400;
@@ -1267,6 +1480,11 @@ onMounted(() => {
 
 .order-table {
   width: 100%;
+}
+
+/* 列较多：收紧单元格左右内边距，1280 宽度下也能完整展示操作列 */
+.order-table :deep(.el-table__cell .cell) {
+  padding: 0 8px;
 }
 
 /* 操作栏：统一正方形图标按钮，行高一致不忽高忽低 */
@@ -1310,6 +1528,20 @@ onMounted(() => {
   color: #67c23a;
 }
 
+.op-bar .op-icon.el-button.is-text.el-button--danger {
+  color: #f56c6c;
+}
+
+/* 手机号已展开（眼睛处于「隐藏」态）时用主色高亮，和普通操作区分 */
+.op-bar .op-icon.phone-eye.active.el-button.is-text {
+  color: #409eff;
+  background: #ecf5ff;
+}
+
+.op-bar .op-icon.phone-eye.is-disabled.el-button.is-text {
+  color: #c0c4cc;
+}
+
 /* el-dropdown 默认 inline-flex + vertical-align:top 会把「更多」顶高，这里和相邻按钮同一基线 */
 .op-bar :deep(.el-dropdown) {
   display: inline-flex;
@@ -1332,6 +1564,10 @@ onMounted(() => {
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+
+.phone-text {
+  font-variant-numeric: tabular-nums;
 }
 
 .customer-line > span:first-child {
@@ -1364,6 +1600,66 @@ onMounted(() => {
   font-weight: 600;
   color: #f56c6c;
   font-size: 14px;
+}
+
+/* 「低于零售价」标记：列表金额列、明细单价旁、详情里通用 */
+.retail-flag {
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 5px;
+  border-radius: 6px;
+  color: #f56c6c;
+  background: #fef0f0;
+  white-space: nowrap;
+}
+
+.low-tag {
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 4px;
+  border-radius: 6px;
+  color: #f56c6c;
+  background: #fef0f0;
+  white-space: nowrap;
+}
+
+/* 录单弹窗：单价输入框下方的建议零售价参考 */
+.retail-ref {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #909399;
+}
+
+.detail-price {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  line-height: 1.4;
+}
+
+.pending-approval-text {
+  color: #e6a23c;
+}
+
+/* 录单弹窗：低于零售价提示条 */
+.approval-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 7px 10px;
+  border: 1px solid #fde2e2;
+  border-radius: 6px;
+  background: #fef0f0;
+  color: #f56c6c;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .pager {

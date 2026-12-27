@@ -307,6 +307,12 @@ export interface LogisticsOrder {
   supplierCode?: string | null
   supplierName: string
   waybillNo?: string | null
+  /** 来源类型：S 销售订单 / T 转储（预留）/ 空为手工或历史单 */
+  sourceType?: string | null
+  /** 来源类型文案：销售订单 / 转储单 / 手工单 */
+  sourceTypeText?: string | null
+  sourceId?: number | null
+  sourceNo?: string | null
   status: LogisticsOrderStatusCode
   statusText: string
   originProvince: string
@@ -429,3 +435,130 @@ export const changeLogisticsOrderStatusApi = (
 
 export const deleteLogisticsOrderApi = (id: number) =>
   request<void>({ url: `/logistics/orders/${id}`, method: 'delete' })
+
+/* ---------------- 物流任务混合列表（物流单列表改版） ---------------- */
+
+/** 混合任务统一状态：销售待发货 / 回收待接收 / 回收已接收 / 物流单 C·T·A·X */
+export type LogisticsTaskStatusCode =
+  | 'PENDING_SHIP'
+  | 'PENDING_RECEIVE'
+  | 'RECEIVED'
+  | 'C'
+  | 'T'
+  | 'A'
+  | 'X'
+
+/** 来源类型：S 销售订单 / R 回收退货 / M 手工单 */
+export type LogisticsTaskSourceType = 'S' | 'R' | 'M'
+
+export interface LogisticsTask {
+  key: string
+  kind: 'SALE' | 'LOGISTICS' | 'RETURN'
+  sourceType: LogisticsTaskSourceType
+  sourceTypeText: string
+  sourceId?: number | null
+  sourceNo?: string | null
+  logisticsId?: number | null
+  orderNo: string
+  status: LogisticsTaskStatusCode
+  statusText: string
+  supplierCode?: string | null
+  supplierName?: string | null
+  waybillNo?: string | null
+  expressCompany?: string | null
+  trackingNo?: string | null
+  originProvince?: string | null
+  originCity?: string | null
+  originDistrict?: string | null
+  originLabel: string
+  originWarehouseName?: string | null
+  originWarehouseAddress?: string | null
+  destProvince?: string | null
+  destCity?: string | null
+  destDistrict?: string | null
+  destAddress?: string | null
+  destLabel: string
+  receiverName?: string | null
+  receiverPhone?: string | null
+  receiverPhoneMasked?: string | null
+  totalQuantity?: number
+  totalWeight?: number
+  weightLabel?: string
+  freightAmount?: number | null
+  operator?: string | null
+  remark?: string | null
+  orderTime?: string | null
+  shipTime?: string | null
+  arriveTime?: string | null
+  receivedTime?: string | null
+  createTime?: string | null
+  itemCount?: number
+  productSummary?: string
+  canShip?: boolean
+  canConfirmReceive?: boolean
+  canEdit?: boolean
+  canCancel?: boolean
+  canDelete?: boolean
+  nextStatus?: LogisticsOrderStatusCode | null
+  nextStatusText?: string | null
+}
+
+export interface LogisticsTaskQueryParams {
+  page?: number
+  size?: number
+  keyword?: string
+  status?: LogisticsTaskStatusCode | ''
+  sourceType?: LogisticsTaskSourceType | ''
+  startDate?: string
+  endDate?: string
+}
+
+export interface LogisticsTaskSummary {
+  total: number
+  pendingShip: number
+  pendingReceive: number
+  receivedReturn: number
+  created: number
+  inTransit: number
+  arrived: number
+  cancelled: number
+  monthCreated: number
+  monthArrived: number
+}
+
+/** 销售订单发货物流参数：明细由后端按销售单明细生成，不在这里传 */
+export interface LogisticsShipParams {
+  orderId: number
+  supplierCode?: string
+  waybillNo?: string
+  originProvince?: string
+  originCity?: string
+  originDistrict?: string
+  destProvince: string
+  destCity?: string
+  destDistrict?: string
+  destAddress?: string
+  receiverName?: string
+  receiverPhone?: string
+  freightAmount?: number | null
+  remark?: string
+}
+
+export interface LogisticsReceiveParams {
+  expressCompany?: string
+  trackingNo?: string
+}
+
+export const pageLogisticsTasksApi = (params: LogisticsTaskQueryParams) =>
+  request<PageResult<LogisticsTask>>({ url: '/logistics/orders/tasks', method: 'get', params })
+
+export const getLogisticsTaskSummaryApi = () =>
+  request<LogisticsTaskSummary>({ url: '/logistics/orders/tasks/summary', method: 'get' })
+
+/** 销售订单发货物流：生成物流单（运输中）+ 销售单 P→S */
+export const shipLogisticsOrderApi = (data: LogisticsShipParams) =>
+  request<number>({ url: '/logistics/orders/ship', method: 'post', data })
+
+/** 退货（回收单）确认接收：P→R，可补录快递信息 */
+export const confirmLogisticsReturnApi = (id: number, data?: LogisticsReceiveParams) =>
+  request<void>({ url: `/logistics/orders/returns/${id}/receive`, method: 'post', data })

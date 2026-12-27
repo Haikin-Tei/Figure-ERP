@@ -13,6 +13,10 @@ export interface SalesOrderItem {
   productCode?: string | null
   /** 成交单价（元） */
   unitPrice: number
+  /** 下单时商品建议零售价快照（元）；未关联商品或商品未设零售价为空 */
+  retailPrice?: number | null
+  /** 是否低于建议零售价 */
+  belowRetail?: boolean
   quantity: number
   /** 小计（元），后端算 */
   amount?: number
@@ -27,11 +31,14 @@ export interface SalesOrder {
   channel: string
   /** 渠道中文名 */
   channelText: string
-  /** P 待发货 / S 已发货 / D 已完成 / X 已取消 */
+  /** W 待审批 / P 待发货 / S 已发货 / D 已完成 / R 已驳回 / X 已取消 */
   status: string
   statusText: string
   customerName?: string | null
+  /** 客户电话，仅详情接口返回明文；列表接口不下发 */
   customerPhone?: string | null
+  /** 客户电话掩码（如 138****8001），列表/详情都返回 */
+  customerPhoneMasked?: string | null
   /** 关联的大客户 id，为空表示散客下单 */
   customerId?: number | null
   /** 发货仓库 id（warehouse.id，即发货地址），老订单可为空 */
@@ -59,6 +66,11 @@ export interface SalesOrder {
   payAmount?: number
   shipTime?: string | null
   finishTime?: string | null
+  /** 审批人 ID / 姓名 / 时间 / 意见（低价待审批单通过或驳回时写入） */
+  approveUserId?: number | null
+  approveUserName?: string | null
+  approveTime?: string | null
+  approveRemark?: string | null
   operator?: string | null
   remark?: string | null
   /** 明细行数 */
@@ -74,6 +86,10 @@ export interface SalesOrder {
   canDelete?: boolean
   nextStatus?: string | null
   nextStatusText?: string | null
+  /** 是否含低于建议零售价的明细 */
+  belowRetail?: boolean
+  /** 当前用户能否审批（待审批 + 主管级及以上） */
+  canApprove?: boolean
 }
 
 export interface SalesOrderQueryParams {
@@ -129,6 +145,8 @@ export interface SalesOrderSaveParams {
 export interface SalesOrderSummary {
   total: number
   pending: number
+  /** 待审批单数（低于建议零售价） */
+  pendingApproval: number
   monthOrders: number
   monthAmount: number
 }
@@ -198,9 +216,13 @@ export const createSalesOrderApi = (data: SalesOrderSaveParams) =>
 export const updateSalesOrderApi = (id: number, data: SalesOrderSaveParams) =>
   request<void>({ url: `/orders/${id}`, method: 'put', data })
 
-/** 状态流转：S 发货 / D 完成 / X 取消 */
+/** 状态流转：S 发货 / D 完成 / X 取消（待审批只能取消，通过 / 驳请走审批接口） */
 export const changeSalesOrderStatusApi = (id: number, status: string, remark?: string) =>
   request<void>({ url: `/orders/${id}/status`, method: 'put', data: { status, remark } })
+
+/** 低价单审批：approved=true 通过（转待发货）/ false 驳回（转已驳回，remark 必填） */
+export const approveSalesOrderApi = (id: number, approved: boolean, remark?: string) =>
+  request<void>({ url: `/orders/${id}/approval`, method: 'put', data: { approved, remark } })
 
 export const deleteSalesOrderApi = (id: number) =>
   request<void>({ url: `/orders/${id}`, method: 'delete' })

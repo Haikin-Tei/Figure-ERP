@@ -30,6 +30,10 @@ public final class LogisticsOrderConverter {
         vo.setSupplierCode(order.getSupplierCode());
         vo.setSupplierName(supplierName(order.getSupplierCode()));
         vo.setWaybillNo(order.getWaybillNo());
+        vo.setSourceType(order.getSourceType());
+        vo.setSourceTypeText(sourceTypeText(order.getSourceType()));
+        vo.setSourceId(order.getSourceId());
+        vo.setSourceNo(order.getSourceNo());
         vo.setStatus(order.getStatus());
         vo.setStatusText(LogisticsOrderStatus.labelOf(order.getStatus()));
 
@@ -93,6 +97,20 @@ public final class LogisticsOrderConverter {
             return "未指定";
         }
         return LogisticsSupplier.labelOf(supplierCode);
+    }
+
+    /** 来源类型文案：空 / 未知按「手工单」兜底，避免迁移前的老单选不出标签 */
+    public static String sourceTypeText(String sourceType) {
+        if ("S".equals(sourceType)) {
+            return "销售订单";
+        }
+        if ("T".equals(sourceType)) {
+            return "转储单";
+        }
+        if ("R".equals(sourceType)) {
+            return "回收单";
+        }
+        return "手工单";
     }
 
     /**

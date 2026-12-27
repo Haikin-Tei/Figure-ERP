@@ -15,6 +15,8 @@ import com.figureerp.module.logistics.dto.LogisticsOrderItemRequest;
 import com.figureerp.module.logistics.dto.LogisticsOrderQuery;
 import com.figureerp.module.logistics.dto.LogisticsOrderSaveRequest;
 import com.figureerp.module.logistics.dto.LogisticsOrderStatusRequest;
+import com.figureerp.module.logistics.dto.LogisticsReceiveRequest;
+import com.figureerp.module.logistics.dto.LogisticsShipRequest;
 import com.figureerp.module.logistics.entity.LogisticsOrder;
 import com.figureerp.module.logistics.entity.LogisticsOrderItem;
 import com.figureerp.module.logistics.entity.LogisticsPrice;
@@ -23,8 +25,14 @@ import com.figureerp.module.logistics.mapper.LogisticsOrderMapper;
 import com.figureerp.module.logistics.mapper.LogisticsPriceMapper;
 import com.figureerp.module.logistics.vo.LogisticsOrderSummaryVO;
 import com.figureerp.module.logistics.vo.LogisticsOrderVO;
+import com.figureerp.module.order.constant.SalesOrderStatus;
+import com.figureerp.module.order.entity.SalesOrder;
+import com.figureerp.module.order.entity.SalesOrderItem;
+import com.figureerp.module.order.mapper.SalesOrderItemMapper;
+import com.figureerp.module.order.mapper.SalesOrderMapper;
 import com.figureerp.module.product.entity.FigureProduct;
 import com.figureerp.module.product.mapper.FigureProductMapper;
+import com.figureerp.module.recycle.service.RecycleOrderService;
 import com.figureerp.module.system.entity.SysUser;
 import com.figureerp.module.system.service.CurrentUserService;
 import lombok.RequiredArgsConstructor;
@@ -69,6 +77,11 @@ public class LogisticsOrderService {
     private static final DateTimeFormatter NO_DATE = DateTimeFormatter.ofPattern("yyyyMMdd");
     private static final DateTimeFormatter REMARK_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
+    /** 来源类型：销售订单 */
+    private static final String SOURCE_SALES = "S";
+    /** 销售订单备注列长度上限（与 SalesOrderService 保持一致，超出保留最新留痕） */
+    private static final int SALES_REMARK_MAX_LENGTH = 500;
+
     private static final String DEFAULT_ORIGIN_PROVINCE = "上海市";
     private static final String DEFAULT_ORIGIN_CITY = "上海市";
     /** 备注列长度上限，超出时截掉最早的内容、保留最新留痕 */
@@ -81,6 +94,11 @@ public class LogisticsOrderService {
     private final FigureProductMapper productMapper;
     private final LogisticsPriceMapper priceMapper;
     private final CurrentUserService currentUserService;
+    /** 销售订单：销售待发货行「发货物流」需要读订单明细并回写 P→S */
+    private final SalesOrderMapper salesOrderMapper;
+    private final SalesOrderItemMapper salesOrderItemMapper;
+    /** 回收单：物流列表的退货待接收行点「确认接收」时复用回收单的状态与权限判定 */
+    private final RecycleOrderService recycleOrderService;
 
     /* ================= 查询 ================= */
 
@@ -243,6 +261,118 @@ public class LogisticsOrderService {
         log.info("新增物流单: id={} no={} 供应商={} 明细={} 件数={}",
                 order.getId(), no, order.getSupplierCode(), items.size(), order.getTotalQuantity());
         return order.getId();
+    }
+
+    /**
+     * 物流单列表 → 销售待发货行「发货物流」：
+     * 生成物流单（直接进入「运输中」并写发货时间），同时把销售订单从「待发货」置为「已发货」。
+     * <p>
+     * 一段事务完成两件事，避免出现「物流单建了、订单还挂在待发货」的两边不一致：
+     * <ul>
+     *   <li>物流明细按销售订单明细快照生成（数量、品名、货号、带盒重量后端取），前端不传明细；</li>
+     *   <li>销售单状态用 {@code WHERE status = 'P'} 条件更新，并发重复点击只有一次成功，
+     *       失败时整单回滚（物流单也不会留下）；</li>
+     *   <li>同一销售订单已有未取消（C/T/A）物流单时拒绝重复发货；取消过的可以重发。</li>
+     * </ul>
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Long shipFromSalesOrder(LogisticsShipRequest req) {
+        SysUser user = requireOperator();
+
+        SalesOrder sales = salesOrderMapper.selectById(req.getOrderId());
+        if (sales == null) {
+            throw new BusinessException(ResultCode.DATA_NOT_FOUND, "销售订单不存在或已被删除");
+        }
+        if (!SalesOrderStatus.PENDING.equals(sales.getStatus())) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR,
+                    "销售订单当前是「" + SalesOrderStatus.labelOf(sales.getStatus())
+                            + "」，只有「待发货」可以发货物流");
+        }
+        Long activeCount = orderMapper.selectCount(Wrappers.<LogisticsOrder>lambdaQuery()
+                .eq(LogisticsOrder::getSourceType, SOURCE_SALES)
+                .eq(LogisticsOrder::getSourceId, sales.getId())
+                .in(LogisticsOrder::getStatus, LogisticsOrderStatus.CREATED,
+                        LogisticsOrderStatus.IN_TRANSIT, LogisticsOrderStatus.ARRIVED));
+        if (activeCount != null && activeCount > 0) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR, "该销售订单已经生成过物流单，请勿重复发货");
+        }
+
+        List<SalesOrderItem> salesItems = salesOrderItemMapper.selectList(Wrappers.<SalesOrderItem>lambdaQuery()
+                .eq(SalesOrderItem::getOrderId, sales.getId())
+                .orderByAsc(SalesOrderItem::getSortNo)
+                .orderByAsc(SalesOrderItem::getId));
+        if (salesItems.isEmpty()) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR,
+                    "销售订单没有手办明细，无法发货");
+        }
+
+        // 商品带盒重量按档案回填（未建档的手办允许 product_id 为空，重量按 0）
+        Set<Long> productIds = salesItems.stream()
+                .map(SalesOrderItem::getProductId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, Integer> weightByProduct = productIds.isEmpty() ? Map.of()
+                : productMapper.selectBatchIds(productIds).stream()
+                .collect(Collectors.toMap(FigureProduct::getId,
+                        p -> p.getWeightWithBox() == null ? 0 : p.getWeightWithBox()));
+
+        List<LogisticsOrderItem> items = new ArrayList<>(salesItems.size());
+        for (int i = 0; i < salesItems.size(); i++) {
+            SalesOrderItem si = salesItems.get(i);
+            LogisticsOrderItem item = new LogisticsOrderItem();
+            item.setProductId(si.getProductId());
+            item.setProductName(si.getProductName());
+            item.setProductCode(si.getProductCode());
+            item.setQuantity(si.getQuantity());
+            item.setUnitWeight(si.getProductId() == null ? 0
+                    : weightByProduct.getOrDefault(si.getProductId(), 0));
+            item.setSortNo(i);
+            items.add(item);
+        }
+
+        LocalDateTime now = LocalDateTime.now().withNano(0);
+        String no = generateNo();
+        LogisticsOrder order = new LogisticsOrder();
+        order.setOrderNo(no);
+        applyHeader(order, req.toHeaderRequest(), user.getRealName());
+        order.setStatus(LogisticsOrderStatus.IN_TRANSIT);
+        order.setShipTime(now);
+        order.setSourceType(SOURCE_SALES);
+        order.setSourceId(sales.getId());
+        order.setSourceNo(sales.getOrderNo());
+        fillTotals(order, items);
+        orderMapper.insert(order);
+        saveItems(order.getId(), items);
+
+        String trace = "[" + now.format(REMARK_TIME) + " " + user.getRealName() + "] 已发货：物流单 " + no;
+        if (StringUtils.hasText(order.getSupplierCode())) {
+            trace += "（" + LogisticsOrderConverter.supplierName(order.getSupplierCode());
+            if (StringUtils.hasText(order.getWaybillNo())) {
+                trace += " " + order.getWaybillNo();
+            }
+            trace += "）";
+        }
+        int rows = salesOrderMapper.update(null, Wrappers.<SalesOrder>lambdaUpdate()
+                .eq(SalesOrder::getId, sales.getId())
+                .eq(SalesOrder::getStatus, SalesOrderStatus.PENDING)
+                .set(SalesOrder::getStatus, SalesOrderStatus.SHIPPED)
+                .set(SalesOrder::getShipTime, now)
+                .set(SalesOrder::getRemark, appendSalesRemark(sales.getRemark(), trace))
+                .set(SalesOrder::getUpdateTime, now));
+        if (rows == 0) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR, "销售订单状态已变化，请刷新后重试");
+        }
+
+        log.info("销售订单发货物流: 订单={} 物流单={} id={} 经办人={} 件数={}",
+                sales.getOrderNo(), no, order.getId(), user.getRealName(), order.getTotalQuantity());
+        return order.getId();
+    }
+
+    /** 退货单 / 回收单确认接收：委托回收单模块落 P→R（含权限校验），物流列表只做入口 */
+    public void confirmReturnReceipt(Long id, LogisticsReceiveRequest req) {
+        recycleOrderService.confirmReceipt(id,
+                req == null ? null : req.getExpressCompany(),
+                req == null ? null : req.getTrackingNo());
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -559,6 +689,14 @@ public class LogisticsOrderService {
 
     private static String defaultIfBlank(String value, String fallback) {
         return StringUtils.hasText(value) ? value.trim() : fallback;
+    }
+
+    /** 把发货留痕追加到销售订单备注末尾；超长截掉最早内容，保留最新留痕 */
+    private static String appendSalesRemark(String origin, String line) {
+        String next = StringUtils.hasText(origin) ? origin.trim() + "\n" + line : line;
+        return next.length() <= SALES_REMARK_MAX_LENGTH
+                ? next
+                : next.substring(next.length() - SALES_REMARK_MAX_LENGTH);
     }
 
     private static String trimToNull(String value) {

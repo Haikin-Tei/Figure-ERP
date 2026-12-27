@@ -1,44 +1,89 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Refresh, Search, Van } from '@element-plus/icons-vue'
+import { Refresh, Search, Van } from '@element-plus/icons-vue'
 import {
   changeLogisticsOrderStatusApi,
-  createLogisticsOrderApi,
+  confirmLogisticsReturnApi,
   deleteLogisticsOrderApi,
   getLogisticsOrderApi,
   getLogisticsOrderDictApi,
-  getLogisticsOrderSummaryApi,
-  pageLogisticsOrdersApi,
+  getLogisticsTaskSummaryApi,
+  pageLogisticsTasksApi,
+  shipLogisticsOrderApi,
   updateLogisticsOrderApi,
   type LogisticsOrder,
   type LogisticsOrderDict,
+  type LogisticsOrderItem,
   type LogisticsOrderSaveParams,
   type LogisticsOrderStatusCode,
-  type LogisticsOrderSummary
+  type LogisticsTask,
+  type LogisticsTaskSourceType,
+  type LogisticsTaskStatusCode,
+  type LogisticsTaskSummary
 } from '@/api/logistics'
-import { pageProductsApi } from '@/api/product'
+import { getSalesOrderApi, type SalesOrder } from '@/api/order'
+import { getRecycleOrderApi, type RecycleOrder } from '@/api/recycle'
 import { useUserStore } from '@/stores/user'
-import { canMaintainLogisticsOrder } from '@/utils/role'
+import { canMaintainLogisticsOrder, canMaintainRecycle } from '@/utils/role'
 
 const userStore = useUserStore()
-/** 只有物流岗与管理级能新增 / 编辑 / 改状态；查询对所有登录用户开放 */
+/** 物流岗与管理级可做发货物流 / 确认到达 / 编辑 / 取消；查询对所有登录用户开放 */
 const canMaintain = computed(() => canMaintainLogisticsOrder(userStore.userInfo))
+/** 销售岗与主管级及以上可确认接收退货（与后端回收单写权限同口径） */
+const canReceiveRole = computed(
+  () => canMaintainRecycle(userStore.userInfo) || canMaintain.value
+)
+
+const permissionTip = computed(() => {
+  if (canMaintain.value) {
+    return '销售订单待发货 → 发货物流；退货待接收 → 确认接收；物流单 → 确认到达 / 取消'
+  }
+  if (canReceiveRole.value) {
+    return '当前账号可确认接收退货；发货物流等物流单操作需物流岗或管理员完成'
+  }
+  return '当前账号仅可查看物流任务；发货物流、确认接收、确认到达等操作需物流岗 / 销售岗 / 管理员完成'
+})
 
 /* ---------------- 状态展示 ---------------- */
 
 type TagType = 'info' | 'primary' | 'success' | 'warning' | 'danger'
 
-const STATUS_META: Record<string, { text: string; type: TagType }> = {
-  C: { text: '已创建', type: 'info' },
-  T: { text: '运输中', type: 'primary' },
-  A: { text: '已到达', type: 'success' },
-  X: { text: '已取消', type: 'danger' }
+const STATUS_META: Record<string, { type: TagType }> = {
+  PENDING_SHIP: { type: 'warning' },
+  PENDING_RECEIVE: { type: 'warning' },
+  RECEIVED: { type: 'success' },
+  C: { type: 'info' },
+  T: { type: 'primary' },
+  A: { type: 'success' },
+  X: { type: 'danger' }
 }
 
-function statusMeta(status: string) {
-  return STATUS_META[status] ?? { text: status, type: 'info' as TagType }
+function statusTagType(status: string): TagType {
+  return STATUS_META[status]?.type ?? 'info'
 }
+
+function sourceTagType(sourceType: LogisticsTaskSourceType | string): TagType {
+  if (sourceType === 'S') return 'primary'
+  if (sourceType === 'R') return 'warning'
+  return 'info'
+}
+
+const taskStatusOptions: Array<{ value: LogisticsTaskStatusCode; label: string }> = [
+  { value: 'PENDING_SHIP', label: '待发货' },
+  { value: 'PENDING_RECEIVE', label: '待接收' },
+  { value: 'RECEIVED', label: '已接收' },
+  { value: 'C', label: '已创建' },
+  { value: 'T', label: '运输中' },
+  { value: 'A', label: '已到达' },
+  { value: 'X', label: '已取消' }
+]
+
+const sourceOptions: Array<{ value: LogisticsTaskSourceType; label: string }> = [
+  { value: 'S', label: '销售订单' },
+  { value: 'R', label: '回收退货' },
+  { value: 'M', label: '手工单' }
+]
 
 /* ---------------- 字典 ---------------- */
 
@@ -48,8 +93,6 @@ const dict = ref<LogisticsOrderDict>({
   provinces: [],
   origins: []
 })
-
-const statusOptions = computed(() => dict.value.statuses)
 
 function citiesOf(province: string): string[] {
   return dict.value.provinces.find((p) => p.name === province)?.cities ?? []
@@ -65,8 +108,11 @@ async function loadDict() {
 
 /* ---------------- 统计卡 ---------------- */
 
-const summary = ref<LogisticsOrderSummary>({
+const summary = ref<LogisticsTaskSummary>({
   total: 0,
+  pendingShip: 0,
+  pendingReceive: 0,
+  receivedReturn: 0,
   created: 0,
   inTransit: 0,
   arrived: 0,
@@ -78,23 +124,30 @@ const summary = ref<LogisticsOrderSummary>({
 const statCards = computed(() => [
   {
     key: '' as const,
-    label: '全部物流单',
+    label: '全部任务',
     value: summary.value.total,
-    sub: `本月新增 ${summary.value.monthCreated} 单`,
+    sub: `物流单 ${summary.value.created + summary.value.inTransit + summary.value.arrived} 单 · 已取消 ${summary.value.cancelled}`,
     color: '#409eff'
   },
   {
-    key: 'C' as const,
-    label: '已创建',
-    value: summary.value.created,
-    sub: '待发货',
-    color: '#909399'
+    key: 'PENDING_SHIP' as const,
+    label: '待发货',
+    value: summary.value.pendingShip,
+    sub: '销售订单待发货',
+    color: '#e6a23c'
+  },
+  {
+    key: 'PENDING_RECEIVE' as const,
+    label: '待接收',
+    value: summary.value.pendingReceive,
+    sub: `已接收 ${summary.value.receivedReturn} 单待验货`,
+    color: '#f56c6c'
   },
   {
     key: 'T' as const,
     label: '运输中',
     value: summary.value.inTransit,
-    sub: '在途包裹',
+    sub: `本月新增物流单 ${summary.value.monthCreated} 单`,
     color: '#409eff'
   },
   {
@@ -108,7 +161,7 @@ const statCards = computed(() => [
 
 async function loadSummary() {
   try {
-    summary.value = await getLogisticsOrderSummaryApi()
+    summary.value = await getLogisticsTaskSummaryApi()
   } catch {
     // 统计失败不影响列表
   }
@@ -117,27 +170,27 @@ async function loadSummary() {
 /* ---------------- 列表 ---------------- */
 
 const loading = ref(false)
-const list = ref<LogisticsOrder[]>([])
+const list = ref<LogisticsTask[]>([])
 const total = ref(0)
 const pageNo = ref(1)
 const pageSize = ref(10)
 
 const query = reactive({
   keyword: '',
-  status: '' as LogisticsOrderStatusCode | '',
-  supplierCode: '',
+  sourceType: '' as LogisticsTaskSourceType | '',
+  status: '' as LogisticsTaskStatusCode | '',
   dateRange: [] as string[]
 })
 
 async function loadList() {
   loading.value = true
   try {
-    const res = await pageLogisticsOrdersApi({
+    const res = await pageLogisticsTasksApi({
       page: pageNo.value,
       size: pageSize.value,
       keyword: query.keyword.trim() || undefined,
+      sourceType: query.sourceType || undefined,
       status: query.status || undefined,
-      supplierCode: query.supplierCode || undefined,
       startDate: query.dateRange?.[0] || undefined,
       endDate: query.dateRange?.[1] || undefined
     })
@@ -162,15 +215,15 @@ function doSearch() {
 
 function resetQuery() {
   query.keyword = ''
+  query.sourceType = ''
   query.status = ''
-  query.supplierCode = ''
   query.dateRange = []
   doSearch()
 }
 
-/** 点统计卡 = 按该状态筛选；再点一次「全部」恢复 */
+/** 点统计卡 = 按该统一状态筛选；再点一次「全部」恢复 */
 function pickStatus(key: string) {
-  query.status = key as LogisticsOrderStatusCode | ''
+  query.status = key as LogisticsTaskStatusCode | ''
   doSearch()
 }
 
@@ -185,298 +238,73 @@ function handleSizeChange(value: number) {
   loadList()
 }
 
-/* ---------------- 详情抽屉 ---------------- */
+/* ---------------- 时间 / 金额展示 ---------------- */
+
+function formatTime(value?: string | null) {
+  if (!value) return '—'
+  return value.replace('T', ' ').slice(0, 16)
+}
+
+function money(value?: number | null) {
+  if (value === null || value === undefined) return '—'
+  return value.toFixed(2)
+}
+
+/* ---------------- 详情抽屉（按来源分三种展示） ---------------- */
 
 const detailVisible = ref(false)
 const detailLoading = ref(false)
-const detail = ref<LogisticsOrder | null>(null)
+const detailTask = ref<LogisticsTask | null>(null)
+const detailLogistics = ref<LogisticsOrder | null>(null)
+const detailSale = ref<SalesOrder | null>(null)
+const detailRecycle = ref<RecycleOrder | null>(null)
 
-async function openDetail(row: LogisticsOrder) {
+async function openDetail(row: LogisticsTask) {
   detailVisible.value = true
   detailLoading.value = true
-  detail.value = row
+  detailTask.value = row
+  detailLogistics.value = null
+  detailSale.value = null
+  detailRecycle.value = null
   try {
-    detail.value = await getLogisticsOrderApi(row.id)
+    if (row.kind === 'LOGISTICS' && row.logisticsId) {
+      detailLogistics.value = await getLogisticsOrderApi(row.logisticsId)
+    } else if (row.kind === 'SALE' && row.sourceId) {
+      detailSale.value = await getSalesOrderApi(row.sourceId)
+    } else if (row.kind === 'RETURN' && row.sourceId) {
+      detailRecycle.value = await getRecycleOrderApi(row.sourceId)
+    }
   } catch {
-    ElMessage.error('物流单详情加载失败')
+    ElMessage.error('详情加载失败')
   } finally {
     detailLoading.value = false
   }
 }
 
-/* ---------------- 新增 / 编辑 ---------------- */
+/* ---------------- 物流单状态操作（确认到达 / 发货 / 取消 / 删除） ---------------- */
 
-interface EditableItem {
-  productId: number | undefined
-  quantity: number
-  remark: string
+function logisticsIdOf(row: LogisticsTask): number {
+  return (row.logisticsId ?? 0) as number
 }
 
-interface ProductOption {
-  id: number
-  name: string
-  code?: string | null
-  weightWithBox?: number
-}
-
-const dialogVisible = ref(false)
-const dialogMode = ref<'create' | 'edit'>('create')
-const submitting = ref(false)
-const productOptions = ref<ProductOption[]>([])
-const productLoading = ref(false)
-
-const form = reactive({
-  id: null as number | null,
-  orderNo: '',
-  supplierCode: '',
-  waybillNo: '',
-  originProvince: '上海市',
-  originCity: '上海市',
-  originDistrict: '浦东新区',
-  destProvince: '',
-  destCity: '',
-  destDistrict: '',
-  destAddress: '',
-  receiverName: '',
-  receiverPhone: '',
-  freightAmount: undefined as number | undefined,
-  operator: '',
-  remark: '',
-  items: [] as EditableItem[]
-})
-
-const originCities = computed(() => citiesOf(form.originProvince))
-const destCities = computed(() => citiesOf(form.destProvince))
-
-function emptyItem(): EditableItem {
-  return { productId: undefined, quantity: 1, remark: '' }
-}
-
-function resetForm() {
-  Object.assign(form, {
-    id: null,
-    orderNo: '',
-    supplierCode: '',
-    waybillNo: '',
-    originProvince: '上海市',
-    originCity: '上海市',
-    originDistrict: '浦东新区',
-    destProvince: '',
-    destCity: '',
-    destDistrict: '',
-    destAddress: '',
-    receiverName: '',
-    receiverPhone: '',
-    freightAmount: undefined,
-    operator: '',
-    remark: '',
-    items: [emptyItem()]
-  })
-}
-
-/** 把已选商品塞进下拉：否则编辑时下拉里找不到它，只会显示一个数字 ID */
-function ensureProductOptions(items?: Array<{ productId: number; productName?: string; productCode?: string | null; unitWeight?: number }>) {
-  ;(items ?? []).forEach((item) => {
-    if (!item.productId) return
-    if (!productOptions.value.some((p) => p.id === item.productId)) {
-      productOptions.value.push({
-        id: item.productId,
-        name: item.productName ?? `商品 #${item.productId}`,
-        code: item.productCode,
-        weightWithBox: item.unitWeight
-      })
-    }
-  })
-}
-
-async function searchProducts(keyword: string) {
-  productLoading.value = true
-  try {
-    const res = await pageProductsApi({
-      page: 1,
-      size: 30,
-      name: keyword.trim() || undefined,
-      status: 1
-    })
-    // 保留已选中的商品，避免搜索后已选项从列表里消失、显示成 ID
-    const selectedIds = form.items.map((i) => i.productId).filter(Boolean) as number[]
-    const kept = productOptions.value.filter((p) => selectedIds.includes(p.id))
-    const merged = [...kept]
-    res.records.forEach((p) => {
-      if (!merged.some((m) => m.id === p.id)) {
-        merged.push(p)
-      }
-    })
-    productOptions.value = merged
-  } catch {
-    // 搜索失败保留原选项
-  } finally {
-    productLoading.value = false
-  }
-}
-
-function openCreate() {
-  dialogMode.value = 'create'
-  resetForm()
-  productOptions.value = []
-  dialogVisible.value = true
-  searchProducts('')
-}
-
-async function openEdit(row: LogisticsOrder) {
-  try {
-    const data = await getLogisticsOrderApi(row.id)
-    dialogMode.value = 'edit'
-    productOptions.value = []
-    Object.assign(form, {
-      id: data.id,
-      orderNo: data.orderNo,
-      supplierCode: data.supplierCode ?? '',
-      waybillNo: data.waybillNo ?? '',
-      originProvince: data.originProvince,
-      originCity: data.originCity,
-      originDistrict: data.originDistrict ?? '',
-      destProvince: data.destProvince,
-      destCity: data.destCity ?? '',
-      destDistrict: data.destDistrict ?? '',
-      destAddress: data.destAddress ?? '',
-      receiverName: data.receiverName ?? '',
-      receiverPhone: data.receiverPhone ?? '',
-      freightAmount: data.freightAmount ?? undefined,
-      operator: data.operator ?? '',
-      remark: data.remark ?? '',
-      items: (data.items ?? []).map((item) => ({
-        productId: item.productId,
-        quantity: item.quantity,
-        remark: item.remark ?? ''
-      }))
-    })
-    if (!form.items.length) {
-      form.items = [emptyItem()]
-    }
-    ensureProductOptions(data.items)
-    dialogVisible.value = true
-    searchProducts('')
-  } catch {
-    ElMessage.error('物流单详情加载失败，无法编辑')
-  }
-}
-
-function addItem() {
-  form.items.push(emptyItem())
-}
-
-function removeItem(index: number) {
-  if (form.items.length <= 1) return
-  form.items.splice(index, 1)
-}
-
-function handleOriginProvinceChange(value: string) {
-  const cities = citiesOf(value)
-  form.originCity = cities[0] ?? value
-  form.originDistrict = ''
-}
-
-function handleDestProvinceChange(value: string) {
-  const cities = citiesOf(value)
-  form.destCity = cities[0] ?? value
-  form.destDistrict = ''
-}
-
-function productOf(productId?: number): ProductOption | undefined {
-  if (!productId) return undefined
-  return productOptions.value.find((p) => p.id === productId)
-}
-
-function itemWeight(row: EditableItem): number {
-  const product = productOf(row.productId)
-  return (product?.weightWithBox ?? 0) * (row.quantity || 0)
-}
-
-const formTotals = computed(() => {
-  let quantity = 0
-  let weight = 0
-  form.items.forEach((item) => {
-    quantity += item.quantity || 0
-    weight += itemWeight(item)
-  })
-  return { quantity, weight, weightLabel: weightLabel(weight) }
-})
-
-async function submit() {
-  if (!form.destProvince) {
-    ElMessage.warning('请选择收货省份')
-    return
-  }
-  const items = form.items.filter((item) => item.productId)
-  if (!items.length) {
-    ElMessage.warning('请至少添加一条手办明细')
-    return
-  }
-  if (items.some((item) => !item.quantity || item.quantity <= 0)) {
-    ElMessage.warning('明细件数必须大于 0')
-    return
-  }
-
-  const payload: LogisticsOrderSaveParams = {
-    orderNo: form.orderNo.trim() || undefined,
-    supplierCode: form.supplierCode || undefined,
-    waybillNo: form.waybillNo.trim() || undefined,
-    originProvince: form.originProvince || undefined,
-    originCity: form.originCity || undefined,
-    originDistrict: form.originDistrict || undefined,
-    destProvince: form.destProvince,
-    destCity: form.destCity || undefined,
-    destDistrict: form.destDistrict || undefined,
-    destAddress: form.destAddress.trim() || undefined,
-    receiverName: form.receiverName.trim() || undefined,
-    receiverPhone: form.receiverPhone.trim() || undefined,
-    freightAmount: form.freightAmount ?? null,
-    operator: form.operator.trim() || undefined,
-    remark: form.remark.trim() || undefined,
-    items: items.map((item) => ({
-      productId: item.productId as number,
-      quantity: item.quantity,
-      remark: item.remark.trim() || undefined
-    }))
-  }
-
-  submitting.value = true
-  try {
-    if (form.id) {
-      await updateLogisticsOrderApi(form.id, payload)
-      ElMessage.success('保存成功')
-    } else {
-      await createLogisticsOrderApi(payload)
-      ElMessage.success('新增成功')
-    }
-    dialogVisible.value = false
-    await refresh()
-  } finally {
-    submitting.value = false
-  }
-}
-
-/* ---------------- 状态操作 ---------------- */
-
-async function advance(row: LogisticsOrder) {
+async function advance(row: LogisticsTask) {
   if (!row.nextStatus) return
   const action = row.nextStatusText ?? '更新状态'
   try {
     await ElMessageBox.confirm(
       `确定把物流单 ${row.orderNo} 标记为「${action}」吗？`,
       action,
-      { type: 'warning', confirmButtonText: `确认${action}`, cancelButtonText: '再想想' }
+      { type: 'warning', confirmButtonText: action.startsWith('确认') ? action : `确认${action}`, cancelButtonText: '再想想' }
     )
   } catch {
     return
   }
-  await changeLogisticsOrderStatusApi(row.id, row.nextStatus)
+  await changeLogisticsOrderStatusApi(logisticsIdOf(row), row.nextStatus as LogisticsOrderStatusCode)
   ElMessage.success(`已${action}`)
   await refresh()
 }
 
-async function cancelOrder(row: LogisticsOrder) {
+async function cancelOrder(row: LogisticsTask) {
   let remark = ''
   try {
     const result = await ElMessageBox.prompt(
@@ -493,12 +321,12 @@ async function cancelOrder(row: LogisticsOrder) {
   } catch {
     return
   }
-  await changeLogisticsOrderStatusApi(row.id, 'X', remark.trim() || undefined)
+  await changeLogisticsOrderStatusApi(logisticsIdOf(row), 'X', remark.trim() || undefined)
   ElMessage.success('已取消')
   await refresh()
 }
 
-async function removeOrder(row: LogisticsOrder) {
+async function removeOrder(row: LogisticsTask) {
   try {
     await ElMessageBox.confirm(
       `确定删除物流单 ${row.orderNo} 吗？删除后不可恢复。`,
@@ -508,27 +336,323 @@ async function removeOrder(row: LogisticsOrder) {
   } catch {
     return
   }
-  await deleteLogisticsOrderApi(row.id)
+  await deleteLogisticsOrderApi(logisticsIdOf(row))
   ElMessage.success('已删除')
   await refresh()
 }
 
-/* ---------------- 格式化 ---------------- */
+/* ---------------- 销售待发货 → 发货物流 ---------------- */
 
-function formatTime(value?: string | null) {
-  if (!value) return '—'
-  return value.replace('T', ' ').slice(0, 16)
+interface ShipForm {
+  orderId: number
+  orderNo: string
+  destProvince: string
+  destCity: string
+  destDistrict: string
+  destAddress: string
+  receiverName: string
+  receiverPhone: string
+  supplierCode: string
+  waybillNo: string
+  freightAmount: number | undefined
+  originProvince: string
+  originCity: string
+  originDistrict: string
+  remark: string
 }
 
-function weightLabel(grams: number) {
-  if (!grams || grams <= 0) return '—'
-  if (grams < 1000) return `${grams} g`
-  return `${Math.round(grams / 10) / 100} kg`
+const shipVisible = ref(false)
+const shipLoading = ref(false)
+const shipSubmitting = ref(false)
+const shipSale = ref<SalesOrder | null>(null)
+const shipForm = reactive<ShipForm>({
+  orderId: 0,
+  orderNo: '',
+  destProvince: '',
+  destCity: '',
+  destDistrict: '',
+  destAddress: '',
+  receiverName: '',
+  receiverPhone: '',
+  supplierCode: '',
+  waybillNo: '',
+  freightAmount: undefined,
+  originProvince: '上海市',
+  originCity: '上海市',
+  originDistrict: '浦东新区',
+  remark: ''
+})
+
+const shipOriginCities = computed(() => citiesOf(shipForm.originProvince))
+const shipDestCities = computed(() => citiesOf(shipForm.destProvince))
+
+/**
+ * 收货地址回填：优先用销售单的省 / 市 / 区 / 门牌；
+ * 老订单只有一整串 receiverAddress 时按空格拆词匹配省份 / 城市 / 区县，剩下的当门牌号。
+ */
+function resolveAddress(
+  province?: string | null,
+  city?: string | null,
+  district?: string | null,
+  detail?: string | null,
+  full?: string | null
+) {
+  let p = (province ?? '').trim()
+  let c = (city ?? '').trim()
+  let d = (district ?? '').trim()
+  let addr = (detail ?? '').trim()
+  const tokens = (full ?? '').trim().split(/\s+/).filter(Boolean)
+  let idx = 0
+  const tok = () => tokens[idx] ?? ''
+
+  if (!p && tok()) {
+    const first = tok()
+    const hit = dict.value.provinces.find((x) => first === x.name || first.startsWith(x.name))
+    if (hit) {
+      p = hit.name
+      idx++
+    }
+  }
+  const cities = citiesOf(p)
+  if (p && (!c || c === '市辖区' || c === '县') && tok()) {
+    if (cities.includes(tok())) {
+      c = tok()
+      idx++
+    } else {
+      c = cities[0] ?? p
+    }
+  }
+  if (d && tok() === d) idx++
+  if (!d && tok()) {
+    d = tok()
+    idx++
+  }
+  if (!addr) addr = tokens.slice(idx).join(' ')
+  if (p && (!c || c === '市辖区' || c === '县')) c = cities[0] ?? p
+  return { province: p, city: c, district: d, address: addr }
 }
 
-function money(value?: number | null) {
-  if (value === null || value === undefined) return '—'
-  return value.toFixed(2)
+async function openShip(row: LogisticsTask) {
+  if (!row.sourceId) return
+  shipLoading.value = true
+  shipVisible.value = true
+  shipSale.value = null
+  try {
+    const sale = await getSalesOrderApi(row.sourceId)
+    shipSale.value = sale
+    const addr = resolveAddress(
+      sale.province,
+      sale.city,
+      sale.district,
+      sale.addressDetail,
+      sale.receiverAddress
+    )
+    Object.assign(shipForm, {
+      orderId: sale.id,
+      orderNo: sale.orderNo,
+      destProvince: addr.province,
+      destCity: addr.city,
+      destDistrict: addr.district,
+      destAddress: addr.address,
+      receiverName: sale.customerName ?? '',
+      receiverPhone: sale.customerPhone ?? '',
+      supplierCode: '',
+      waybillNo: '',
+      freightAmount: sale.freightAmount ?? undefined,
+      originProvince: '上海市',
+      originCity: '上海市',
+      originDistrict: '浦东新区',
+      remark: ''
+    })
+  } catch {
+    ElMessage.error('销售订单详情加载失败，无法发货')
+    shipVisible.value = false
+  } finally {
+    shipLoading.value = false
+  }
+}
+
+function handleShipOriginProvinceChange(value: string) {
+  const cities = citiesOf(value)
+  shipForm.originCity = cities[0] ?? value
+  shipForm.originDistrict = ''
+}
+
+function handleShipDestProvinceChange(value: string) {
+  const cities = citiesOf(value)
+  shipForm.destCity = cities[0] ?? value
+  shipForm.destDistrict = ''
+}
+
+async function submitShip() {
+  if (!shipForm.destProvince) {
+    ElMessage.warning('请选择收货省份')
+    return
+  }
+  shipSubmitting.value = true
+  try {
+    await shipLogisticsOrderApi({
+      orderId: shipForm.orderId,
+      supplierCode: shipForm.supplierCode || undefined,
+      waybillNo: shipForm.waybillNo.trim() || undefined,
+      originProvince: shipForm.originProvince || undefined,
+      originCity: shipForm.originCity || undefined,
+      originDistrict: shipForm.originDistrict || undefined,
+      destProvince: shipForm.destProvince,
+      destCity: shipForm.destCity || undefined,
+      destDistrict: shipForm.destDistrict || undefined,
+      destAddress: shipForm.destAddress.trim() || undefined,
+      receiverName: shipForm.receiverName.trim() || undefined,
+      receiverPhone: shipForm.receiverPhone.trim() || undefined,
+      freightAmount: shipForm.freightAmount ?? null,
+      remark: shipForm.remark.trim() || undefined
+    })
+    ElMessage.success('已发货，物流单已生成，销售订单转为已发货')
+    shipVisible.value = false
+    detailVisible.value = false
+    await refresh()
+  } finally {
+    shipSubmitting.value = false
+  }
+}
+
+/* ---------------- 退货（回收单）待接收 → 确认接收 ---------------- */
+
+const receiveVisible = ref(false)
+const receiveSubmitting = ref(false)
+const receiveRow = ref<LogisticsTask | null>(null)
+const receiveForm = reactive({
+  expressCompany: '',
+  trackingNo: ''
+})
+
+function openReceive(row: LogisticsTask) {
+  receiveRow.value = row
+  receiveForm.expressCompany = row.expressCompany || ''
+  receiveForm.trackingNo = row.trackingNo || ''
+  receiveVisible.value = true
+}
+
+async function submitReceive() {
+  if (!receiveRow.value?.sourceId) return
+  receiveSubmitting.value = true
+  try {
+    await confirmLogisticsReturnApi(receiveRow.value.sourceId, {
+      expressCompany: receiveForm.expressCompany.trim(),
+      trackingNo: receiveForm.trackingNo.trim()
+    })
+    ElMessage.success('已确认接收，退货单进入待验货')
+    receiveVisible.value = false
+    detailVisible.value = false
+    await refresh()
+  } finally {
+    receiveSubmitting.value = false
+  }
+}
+
+/* ---------------- 日志单编辑（仅历史手工「已创建 C」单保留） ---------------- */
+
+const editVisible = ref(false)
+const editSubmitting = ref(false)
+const editItems = ref<LogisticsOrderItem[]>([])
+
+const editForm = reactive({
+  id: 0,
+  orderNo: '',
+  supplierCode: '',
+  waybillNo: '',
+  originProvince: '上海市',
+  originCity: '上海市',
+  originDistrict: '浦东新区',
+  destProvince: '',
+  destCity: '',
+  destDistrict: '',
+  destAddress: '',
+  receiverName: '',
+  receiverPhone: '',
+  freightAmount: undefined as number | undefined,
+  remark: ''
+})
+
+const editOriginCities = computed(() => citiesOf(editForm.originProvince))
+const editDestCities = computed(() => citiesOf(editForm.destProvince))
+
+async function openEdit(row: LogisticsTask) {
+  try {
+    const data = await getLogisticsOrderApi(logisticsIdOf(row))
+    editItems.value = data.items ?? []
+    Object.assign(editForm, {
+      id: data.id,
+      orderNo: data.orderNo,
+      supplierCode: data.supplierCode ?? '',
+      waybillNo: data.waybillNo ?? '',
+      originProvince: data.originProvince,
+      originCity: data.originCity,
+      originDistrict: data.originDistrict ?? '',
+      destProvince: data.destProvince,
+      destCity: data.destCity ?? '',
+      destDistrict: data.destDistrict ?? '',
+      destAddress: data.destAddress ?? '',
+      receiverName: data.receiverName ?? '',
+      receiverPhone: data.receiverPhone ?? '',
+      freightAmount: data.freightAmount ?? undefined,
+      remark: data.remark ?? ''
+    })
+    editVisible.value = true
+  } catch {
+    ElMessage.error('物流单详情加载失败，无法编辑')
+  }
+}
+
+function handleEditOriginProvinceChange(value: string) {
+  const cities = citiesOf(value)
+  editForm.originCity = cities[0] ?? value
+  editForm.originDistrict = ''
+}
+
+function handleEditDestProvinceChange(value: string) {
+  const cities = citiesOf(value)
+  editForm.destCity = cities[0] ?? value
+  editForm.destDistrict = ''
+}
+
+async function submitEdit() {
+  if (!editForm.destProvince) {
+    ElMessage.warning('请选择收货省份')
+    return
+  }
+  const items = editItems.value
+    .filter((item) => item.productId != null || (item.productName ?? '').length > 0)
+    .map((item) => ({
+      productId: (item.productId ?? 0) as number,
+      quantity: item.quantity,
+      remark: (item.remark ?? undefined) || undefined
+    }))
+  editSubmitting.value = true
+  try {
+    await updateLogisticsOrderApi(editForm.id, {
+      orderNo: editForm.orderNo.trim() || undefined,
+      supplierCode: editForm.supplierCode || undefined,
+      waybillNo: editForm.waybillNo.trim() || undefined,
+      originProvince: editForm.originProvince || undefined,
+      originCity: editForm.originCity || undefined,
+      originDistrict: editForm.originDistrict || undefined,
+      destProvince: editForm.destProvince,
+      destCity: editForm.destCity || undefined,
+      destDistrict: editForm.destDistrict || undefined,
+      destAddress: editForm.destAddress.trim() || undefined,
+      receiverName: editForm.receiverName.trim() || undefined,
+      receiverPhone: editForm.receiverPhone.trim() || undefined,
+      freightAmount: editForm.freightAmount ?? null,
+      remark: editForm.remark.trim() || undefined,
+      items
+    } as LogisticsOrderSaveParams)
+    ElMessage.success('保存成功')
+    editVisible.value = false
+    await refresh()
+  } finally {
+    editSubmitting.value = false
+  }
 }
 
 onMounted(async () => {
@@ -563,11 +687,7 @@ onMounted(async () => {
           物流单列表
         </h2>
         <div class="head-actions">
-          <span class="head-tip">查询每个产品包裹的创建、运输与到达状态</span>
-          <el-button v-if="canMaintain" type="primary" @click="openCreate">
-            <el-icon><Plus /></el-icon>
-            新增物流单
-          </el-button>
+          <span class="head-tip">{{ permissionTip }}</span>
         </div>
       </div>
 
@@ -576,7 +696,7 @@ onMounted(async () => {
           <label>关键字</label>
           <el-input
             v-model="query.keyword"
-            placeholder="单号 / 运单号 / 收件人 / 电话 / 商品名"
+            placeholder="单号 / 来源单号 / 运单号 / 收件人 / 电话 / 商品名"
             clearable
             style="width: 280px"
             @keyup.enter="doSearch"
@@ -584,16 +704,16 @@ onMounted(async () => {
         </div>
 
         <div class="field">
-          <label>状态</label>
-          <el-select v-model="query.status" clearable placeholder="全部" style="width: 130px">
-            <el-option v-for="s in statusOptions" :key="s.value" :label="s.label" :value="s.value" />
+          <label>来源</label>
+          <el-select v-model="query.sourceType" clearable placeholder="全部" style="width: 130px">
+            <el-option v-for="s in sourceOptions" :key="s.value" :label="s.label" :value="s.value" />
           </el-select>
         </div>
 
         <div class="field">
-          <label>物流供应商</label>
-          <el-select v-model="query.supplierCode" clearable placeholder="全部" style="width: 150px">
-            <el-option v-for="s in dict.suppliers" :key="s.code" :label="s.label" :value="s.code" />
+          <label>状态</label>
+          <el-select v-model="query.status" clearable placeholder="全部" style="width: 132px">
+            <el-option v-for="s in taskStatusOptions" :key="s.value" :label="s.label" :value="s.value" />
           </el-select>
         </div>
 
@@ -622,48 +742,70 @@ onMounted(async () => {
       </div>
     </div>
 
-    <!-- 列表 -->
+    <!-- 混合任务列表：销售待发货 + 物流单 + 回收（退货）待接收 -->
     <div class="card table-card">
-      <el-table v-loading="loading" :data="list" row-key="id" stripe>
-        <el-table-column label="物流单号" min-width="138">
+      <el-table v-loading="loading" :data="list" row-key="key" stripe>
+        <el-table-column label="单号 / 来源" min-width="134">
           <template #default="{ row }">
-            <el-button link type="primary" @click="openDetail(row)">{{ row.orderNo }}</el-button>
+            <div class="cell-main">
+              <el-button link type="primary" class="no-btn" @click="openDetail(row)">
+                {{ row.orderNo }}
+              </el-button>
+            </div>
+            <div class="cell-sub source-line">
+              <el-tag size="small" effect="plain" :type="sourceTagType(row.sourceType)">
+                {{ row.sourceTypeText }}
+              </el-tag>
+              <span v-if="row.kind === 'LOGISTICS' && row.sourceNo" class="source-no">
+                {{ row.sourceNo }}
+              </span>
+            </div>
           </template>
         </el-table-column>
 
-        <el-table-column label="状态" width="80">
+        <el-table-column label="状态" width="86">
           <template #default="{ row }">
-            <el-tag :type="statusMeta(row.status).type" effect="light" size="small">
+            <el-tag :type="statusTagType(row.status)" effect="light" size="small">
               {{ row.statusText }}
             </el-tag>
           </template>
         </el-table-column>
 
-        <el-table-column label="物流供应商 / 运单号" min-width="142">
+        <el-table-column label="物流 / 运单" min-width="128">
           <template #default="{ row }">
-            <div class="cell-main">{{ row.supplierName }}</div>
-            <div class="cell-sub">{{ row.waybillNo || '未填运单号' }}</div>
+            <template v-if="row.kind === 'LOGISTICS'">
+              <div class="cell-main">{{ row.supplierName || '未指定' }}</div>
+              <div class="cell-sub">{{ row.waybillNo || '未填运单号' }}</div>
+            </template>
+            <template v-else-if="row.kind === 'RETURN'">
+              <div class="cell-main">{{ row.expressCompany || '客户寄回' }}</div>
+              <div class="cell-sub">{{ row.trackingNo || '客户未填快递单号' }}</div>
+            </template>
+            <template v-else>
+              <div class="cell-main muted">尚未发货</div>
+              <div class="cell-sub">发货后生成物流单</div>
+            </template>
           </template>
         </el-table-column>
 
-        <el-table-column label="路线" min-width="162">
+        <el-table-column label="路线" min-width="136">
           <template #default="{ row }">
             <div class="cell-main">{{ row.originLabel }} → {{ row.destLabel }}</div>
-            <div class="cell-sub">{{ row.destAddress || '未填详细地址' }}</div>
+            <div class="cell-sub">{{ row.destAddress || (row.kind === 'RETURN' ? '客户寄回工作室' : '未填详细地址') }}</div>
           </template>
         </el-table-column>
 
-        <el-table-column label="手办" min-width="158">
+        <el-table-column label="手办" min-width="136">
           <template #default="{ row }">
-            <div class="cell-main">{{ row.productSummary }}</div>
-            <div class="cell-sub">{{ row.totalQuantity }} 件 · {{ row.weightLabel }}</div>
+            <div class="cell-main">{{ row.productSummary || '—' }}</div>
+            <div class="cell-sub">{{ row.totalQuantity ?? 0 }} 件 · {{ row.weightLabel || '—' }}</div>
           </template>
         </el-table-column>
 
-        <el-table-column label="收件人" min-width="104">
+        <el-table-column label="收件人 / 客户" min-width="112">
           <template #default="{ row }">
             <div class="cell-main">{{ row.receiverName || '—' }}</div>
-            <div class="cell-sub">{{ row.receiverPhone || '' }}</div>
+            <div class="cell-sub">{{ row.receiverPhone || row.receiverPhoneMasked || '' }}</div>
           </template>
         </el-table-column>
 
@@ -671,44 +813,56 @@ onMounted(async () => {
           <template #default="{ row }">{{ row.operator || '—' }}</template>
         </el-table-column>
 
-        <el-table-column label="创建时间" width="140">
+        <el-table-column label="创建时间" width="126">
           <template #default="{ row }">{{ formatTime(row.createTime) }}</template>
         </el-table-column>
 
-        <el-table-column label="操作" width="196" fixed="right" class-name="action-cell">
+        <el-table-column label="操作" width="164" fixed="right" class-name="action-cell">
           <template #default="{ row }">
-            <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-            <el-button
-              v-if="canMaintain && row.nextStatus"
-              link
-              type="primary"
-              @click="advance(row)"
-            >
-              {{ row.nextStatusText }}
-            </el-button>
-            <el-button v-if="canMaintain && row.canEdit" link @click="openEdit(row)">编辑</el-button>
-            <el-dropdown
-              v-if="canMaintain && (row.canCancel || row.canDelete)"
-              trigger="click"
-              @command="(cmd: string) => (cmd === 'cancel' ? cancelOrder(row) : removeOrder(row))"
-            >
-              <el-button link type="info">更多</el-button>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item v-if="row.canCancel" command="cancel">取消物流单</el-dropdown-item>
-                  <el-dropdown-item v-if="row.canDelete" command="delete" divided>
-                    删除
-                  </el-dropdown-item>
-                </el-dropdown-menu>
-              </template>
-            </el-dropdown>
+            <!-- 销售待发货：发货物流 -->
+            <template v-if="row.kind === 'SALE'">
+              <el-button v-if="row.canShip" link type="primary" @click="openShip(row)">发货物流</el-button>
+              <el-button link @click="openDetail(row)">详情</el-button>
+            </template>
+
+            <!-- 回收（退货）待接收：确认接收 -->
+            <template v-else-if="row.kind === 'RETURN'">
+              <el-button v-if="row.canConfirmReceive" link type="primary" @click="openReceive(row)">
+                确认接收
+              </el-button>
+              <el-button link @click="openDetail(row)">详情</el-button>
+            </template>
+
+            <!-- 已生成的物流单 -->
+            <template v-else>
+              <el-button link type="primary" @click="openDetail(row)">详情</el-button>
+              <el-button v-if="canMaintain && row.nextStatus" link type="primary" @click="advance(row)">
+                {{ row.nextStatusText }}
+              </el-button>
+              <el-button v-if="canMaintain && row.canEdit" link @click="openEdit(row)">编辑</el-button>
+              <el-dropdown
+                v-if="canMaintain && (row.canCancel || row.canDelete)"
+                trigger="click"
+                @command="(cmd: string) => (cmd === 'cancel' ? cancelOrder(row) : removeOrder(row))"
+              >
+                <el-button link type="info">更多</el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item v-if="row.canCancel" command="cancel">取消物流单</el-dropdown-item>
+                    <el-dropdown-item v-if="row.canDelete" command="delete" divided>
+                      删除
+                    </el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </template>
           </template>
         </el-table-column>
       </el-table>
 
       <div class="pager">
         <span class="pager-tip">
-          共 {{ total }} 条<template v-if="summary.cancelled">（其中已取消 {{ summary.cancelled }} 单）</template>
+          共 {{ total }} 条<template v-if="summary.cancelled">（其中已取消物流单 {{ summary.cancelled }} 条）</template>
         </span>
         <el-pagination
           :current-page="pageNo"
@@ -724,96 +878,375 @@ onMounted(async () => {
     </div>
 
     <!-- 详情抽屉 -->
-    <el-drawer v-model="detailVisible" title="物流单详情" size="560px">
+    <el-drawer v-model="detailVisible" title="物流任务详情" size="580px">
       <div v-loading="detailLoading">
-        <template v-if="detail">
+        <template v-if="detailTask">
           <div class="detail-head">
             <div>
-              <span class="detail-no">{{ detail.orderNo }}</span>
-              <el-tag :type="statusMeta(detail.status).type" effect="light" size="small">
-                {{ detail.statusText }}
+              <span class="detail-no">{{ detailTask.orderNo }}</span>
+              <el-tag :type="statusTagType(detailTask.status)" effect="light" size="small">
+                {{ detailTask.statusText }}
+              </el-tag>
+              <el-tag
+                size="small"
+                effect="plain"
+                :type="sourceTagType(detailTask.sourceType)"
+                class="detail-source"
+              >
+                {{ detailTask.sourceTypeText }}
               </el-tag>
             </div>
-            <div class="detail-route">{{ detail.originLabel }} → {{ detail.destLabel }}</div>
+            <div class="detail-route">{{ detailTask.originLabel }} → {{ detailTask.destLabel }}</div>
           </div>
 
-          <el-descriptions :column="2" border size="small" class="detail-desc">
-            <el-descriptions-item label="物流供应商">{{ detail.supplierName }}</el-descriptions-item>
-            <el-descriptions-item label="运单号">{{ detail.waybillNo || '—' }}</el-descriptions-item>
-            <el-descriptions-item label="件数 / 重量">
-              {{ detail.totalQuantity }} 件 · {{ detail.weightLabel }}
-            </el-descriptions-item>
-            <el-descriptions-item label="运费">
-              {{ detail.freightAmount === null || detail.freightAmount === undefined ? '—' : `¥${money(detail.freightAmount)}` }}
-            </el-descriptions-item>
-            <el-descriptions-item label="收件人">{{ detail.receiverName || '—' }}</el-descriptions-item>
-            <el-descriptions-item label="电话">{{ detail.receiverPhone || '—' }}</el-descriptions-item>
-            <el-descriptions-item label="详细地址" :span="2">
-              {{ detail.destAddress || '—' }}
-            </el-descriptions-item>
-            <el-descriptions-item label="经办人">{{ detail.operator || '—' }}</el-descriptions-item>
-            <el-descriptions-item label="创建时间">{{ formatTime(detail.createTime) }}</el-descriptions-item>
-            <el-descriptions-item label="发货时间">{{ formatTime(detail.shipTime) }}</el-descriptions-item>
-            <el-descriptions-item label="到达时间">{{ formatTime(detail.arriveTime) }}</el-descriptions-item>
-            <el-descriptions-item label="备注" :span="2">
-              <span class="remark-text">{{ detail.remark || '—' }}</span>
-            </el-descriptions-item>
-          </el-descriptions>
+          <!-- 物流单详情 -->
+          <template v-if="detailLogistics">
+            <el-descriptions :column="2" border size="small" class="detail-desc">
+              <el-descriptions-item label="来源" :span="2">
+                {{ detailLogistics.sourceTypeText || detailTask.sourceTypeText }}
+                <span v-if="detailLogistics.sourceNo" class="muted"> · 来源单号 {{ detailLogistics.sourceNo }}</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="物流供应商">{{ detailLogistics.supplierName }}</el-descriptions-item>
+              <el-descriptions-item label="运单号">{{ detailLogistics.waybillNo || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="件数 / 重量">
+                {{ detailLogistics.totalQuantity }} 件 · {{ detailLogistics.weightLabel }}
+              </el-descriptions-item>
+              <el-descriptions-item label="运费">
+                {{ detailLogistics.freightAmount === null || detailLogistics.freightAmount === undefined ? '—' : `¥${money(detailLogistics.freightAmount)}` }}
+              </el-descriptions-item>
+              <el-descriptions-item label="收件人">{{ detailLogistics.receiverName || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="电话">{{ detailLogistics.receiverPhone || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="详细地址" :span="2">
+                {{ detailLogistics.destAddress || '—' }}
+              </el-descriptions-item>
+              <el-descriptions-item label="经办人">{{ detailLogistics.operator || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="创建时间">{{ formatTime(detailLogistics.createTime) }}</el-descriptions-item>
+              <el-descriptions-item label="发货时间">{{ formatTime(detailLogistics.shipTime) }}</el-descriptions-item>
+              <el-descriptions-item label="到达时间">{{ formatTime(detailLogistics.arriveTime) }}</el-descriptions-item>
+              <el-descriptions-item label="备注" :span="2">
+                <span class="remark-text">{{ detailLogistics.remark || '—' }}</span>
+              </el-descriptions-item>
+            </el-descriptions>
 
-          <h3 class="detail-subtitle">手办明细（{{ detail.itemCount ?? detail.items?.length ?? 0 }} 款）</h3>
-          <el-table :data="detail.items ?? []" size="small" border>
-            <el-table-column prop="productName" label="手办" min-width="180">
-              <template #default="{ row }">
-                <div class="cell-main">{{ row.productName }}</div>
-                <div class="cell-sub">{{ row.productCode || '无货号' }}</div>
-              </template>
-            </el-table-column>
-            <el-table-column prop="quantity" label="件数" width="70" align="center" />
-            <el-table-column label="重量" width="90" align="right">
-              <template #default="{ row }">{{ row.weightLabel }}</template>
-            </el-table-column>
-          </el-table>
+            <h3 class="detail-subtitle">
+              手办明细（{{ detailLogistics.itemCount ?? detailLogistics.items?.length ?? 0 }} 款）
+            </h3>
+            <el-table :data="detailLogistics.items ?? []" size="small" border>
+              <el-table-column prop="productName" label="手办" min-width="180">
+                <template #default="{ row }">
+                  <div class="cell-main">{{ row.productName }}</div>
+                  <div class="cell-sub">{{ row.productCode || '无货号' }}</div>
+                </template>
+              </el-table-column>
+              <el-table-column prop="quantity" label="件数" width="70" align="center" />
+              <el-table-column label="重量" width="90" align="right">
+                <template #default="{ row }">{{ row.weightLabel }}</template>
+              </el-table-column>
+            </el-table>
+          </template>
+
+          <!-- 销售订单详情 -->
+          <template v-else-if="detailSale">
+            <el-descriptions :column="2" border size="small" class="detail-desc">
+              <el-descriptions-item label="销售单号">{{ detailSale.orderNo }}</el-descriptions-item>
+              <el-descriptions-item label="订单状态">{{ detailSale.statusText }}</el-descriptions-item>
+              <el-descriptions-item label="销售渠道">{{ detailSale.channelText }}</el-descriptions-item>
+              <el-descriptions-item label="下单时间">{{ formatTime(detailSale.orderTime) }}</el-descriptions-item>
+              <el-descriptions-item label="客户">{{ detailSale.customerName || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="电话">
+                {{ detailSale.customerPhone || detailSale.customerPhoneMasked || '—' }}
+              </el-descriptions-item>
+              <el-descriptions-item label="发货仓库" :span="2">
+                {{ detailSale.warehouseName || '—' }}（{{ detailSale.warehouseAddress || '未维护地址' }}）
+              </el-descriptions-item>
+              <el-descriptions-item label="收货地址" :span="2">
+                {{ detailSale.receiverAddress || '—' }}
+              </el-descriptions-item>
+              <el-descriptions-item label="订单金额">
+                ¥{{ money(detailSale.payAmount) }}（运费 ¥{{ money(detailSale.freightAmount) }}）
+              </el-descriptions-item>
+              <el-descriptions-item label="经办人">{{ detailSale.operator || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="备注" :span="2">
+                <span class="remark-text">{{ detailSale.remark || '—' }}</span>
+              </el-descriptions-item>
+            </el-descriptions>
+
+            <h3 class="detail-subtitle">
+              手办明细（{{ detailSale.items?.length ?? detailSale.itemCount ?? 0 }} 款 · 共
+              {{ detailSale.totalQuantity ?? 0 }} 件）
+            </h3>
+            <el-table :data="detailSale.items ?? []" size="small" border>
+              <el-table-column prop="productName" label="手办" min-width="180">
+                <template #default="{ row }">
+                  <div class="cell-main">{{ row.productName }}</div>
+                  <div class="cell-sub">{{ row.productCode || '无货号' }}</div>
+                </template>
+              </el-table-column>
+              <el-table-column prop="quantity" label="件数" width="66" align="center" />
+              <el-table-column label="成交单价" width="90" align="right">
+                <template #default="{ row }">¥{{ money(row.unitPrice) }}</template>
+              </el-table-column>
+              <el-table-column label="小计" width="90" align="right">
+                <template #default="{ row }">¥{{ money(row.amount) }}</template>
+              </el-table-column>
+            </el-table>
+          </template>
+
+          <!-- 回收单（退货）详情 -->
+          <template v-else-if="detailRecycle">
+            <el-descriptions :column="2" border size="small" class="detail-desc">
+              <el-descriptions-item label="回收单号">{{ detailRecycle.recycleNo }}</el-descriptions-item>
+              <el-descriptions-item label="状态">{{ detailRecycle.statusText }}</el-descriptions-item>
+              <el-descriptions-item label="客户">{{ detailRecycle.customerName || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="电话">
+                {{ detailRecycle.customerPhone || detailRecycle.customerPhoneMasked || '—' }}
+              </el-descriptions-item>
+              <el-descriptions-item label="回收商品" :span="2">{{ detailRecycle.itemName || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="成色">{{ detailRecycle.itemConditionText || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="件数">{{ detailRecycle.quantity ?? '—' }}</el-descriptions-item>
+              <el-descriptions-item label="快递公司">{{ detailRecycle.expressCompany || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="快递单号">{{ detailRecycle.trackingNo || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="确认收货时间">
+                {{ formatTime(detailRecycle.receivedTime) }}
+              </el-descriptions-item>
+              <el-descriptions-item label="经办人">{{ detailRecycle.operator || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="建单时间" :span="2">
+                {{ formatTime(detailRecycle.createTime) }}
+              </el-descriptions-item>
+              <el-descriptions-item label="备注" :span="2">
+                <span class="remark-text">{{ detailRecycle.remark || '—' }}</span>
+              </el-descriptions-item>
+            </el-descriptions>
+          </template>
 
           <div class="drawer-actions">
-            <el-button
-              v-if="canMaintain && detail.nextStatus"
-              type="primary"
-              @click="advance(detail)"
-            >
-              {{ detail.nextStatusText }}
+            <el-button v-if="detailTask.canShip" type="primary" @click="openShip(detailTask)">
+              发货物流
             </el-button>
-            <el-button v-if="canMaintain && detail.canEdit" @click="openEdit(detail)">编辑</el-button>
+            <el-button v-if="detailTask.canConfirmReceive" type="primary" @click="openReceive(detailTask)">
+              确认接收
+            </el-button>
+            <template v-if="detailTask.kind === 'LOGISTICS'">
+              <el-button
+                v-if="canMaintain && detailLogistics?.nextStatus"
+                type="primary"
+                @click="advance(detailTask)"
+              >
+                {{ detailLogistics.nextStatusText }}
+              </el-button>
+              <el-button v-if="canMaintain && detailLogistics?.canEdit" @click="openEdit(detailTask)">
+                编辑
+              </el-button>
+            </template>
           </div>
         </template>
       </div>
     </el-drawer>
 
-    <!-- 新增 / 编辑弹窗 -->
+    <!-- 发货物流弹窗（销售待发货行） -->
     <el-dialog
-      v-model="dialogVisible"
-      :title="dialogMode === 'create' ? '新增物流单' : '编辑物流单'"
+      v-model="shipVisible"
+      :title="`发货物流 · ${shipForm.orderNo}`"
+      width="900px"
+      destroy-on-close
+      :close-on-click-modal="false"
+      class="ship-dialog"
+    >
+      <div v-loading="shipLoading">
+        <el-alert type="info" :closable="false" show-icon class="ship-tip">
+          <template #title>
+            发货后生成物流单（运输中）并回写销售订单为「已发货」；物流明细按销售单明细快照生成，提交后不可修改明细。
+          </template>
+        </el-alert>
+
+        <div class="form-section ship-section">销售单手办（{{ shipSale?.totalQuantity ?? 0 }} 件）</div>
+        <el-table :data="shipSale?.items ?? []" size="small" border class="items-table ship-items">
+          <el-table-column label="手办" min-width="240">
+            <template #default="{ row }">
+              <div class="cell-main">{{ row.productName }}</div>
+              <div class="cell-sub">{{ row.productCode || '无货号' }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column prop="quantity" label="件数" width="80" align="center" />
+          <el-table-column label="成交单价" width="100" align="right">
+            <template #default="{ row }">¥{{ money(row.unitPrice) }}</template>
+          </el-table-column>
+        </el-table>
+
+        <el-form :model="shipForm" label-width="92px" class="order-form">
+          <div class="form-section">物流信息</div>
+          <el-row :gutter="16">
+            <el-col :span="8">
+              <el-form-item label="物流供应商">
+                <el-select v-model="shipForm.supplierCode" clearable placeholder="选择快递公司" style="width: 100%">
+                  <el-option v-for="s in dict.suppliers" :key="s.code" :label="s.label" :value="s.code" />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="运单号">
+                <el-input v-model="shipForm.waybillNo" placeholder="快递单号，可后补" />
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="运费（元）">
+                <el-input-number
+                  v-model="shipForm.freightAmount"
+                  :min="0"
+                  :precision="2"
+                  :step="1"
+                  style="width: 100%"
+                  controls-position="right"
+                />
+              </el-form-item>
+            </el-col>
+          </el-row>
+
+          <div class="form-section">发货地</div>
+          <el-row :gutter="16">
+            <el-col :span="8">
+              <el-form-item label="省">
+                <el-select v-model="shipForm.originProvince" filterable placeholder="选择省份" style="width: 100%" @change="handleShipOriginProvinceChange">
+                  <el-option v-for="p in dict.provinces" :key="p.name" :label="p.name" :value="p.name" />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="市">
+                <el-select v-model="shipForm.originCity" filterable placeholder="选择城市" style="width: 100%">
+                  <el-option v-for="c in shipOriginCities" :key="c" :label="c" :value="c" />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="区 / 县">
+                <el-input v-model="shipForm.originDistrict" placeholder="选填" />
+              </el-form-item>
+            </el-col>
+          </el-row>
+
+          <div class="form-section">收货地</div>
+          <el-row :gutter="16">
+            <el-col :span="8">
+              <el-form-item label="省" required>
+                <el-select v-model="shipForm.destProvince" filterable placeholder="选择省份" style="width: 100%" @change="handleShipDestProvinceChange">
+                  <el-option v-for="p in dict.provinces" :key="p.name" :label="p.name" :value="p.name" />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="市">
+                <el-select v-model="shipForm.destCity" filterable placeholder="选择城市" style="width: 100%">
+                  <el-option v-for="c in shipDestCities" :key="c" :label="c" :value="c" />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="区 / 县">
+                <el-input v-model="shipForm.destDistrict" placeholder="选填" />
+              </el-form-item>
+            </el-col>
+            <el-col :span="24">
+              <el-form-item label="详细地址">
+                <el-input v-model="shipForm.destAddress" placeholder="街道、门牌号、楼栋" />
+              </el-form-item>
+            </el-col>
+          </el-row>
+
+          <div class="form-section">收件人</div>
+          <el-row :gutter="16">
+            <el-col :span="12">
+              <el-form-item label="姓名">
+                <el-input v-model="shipForm.receiverName" placeholder="收件人姓名" />
+              </el-form-item>
+            </el-col>
+            <el-col :span="12">
+              <el-form-item label="电话">
+                <el-input v-model="shipForm.receiverPhone" placeholder="联系电话" />
+              </el-form-item>
+            </el-col>
+          </el-row>
+
+          <el-form-item label="备注" class="remark-item">
+            <el-input v-model="shipForm.remark" type="textarea" :rows="2" placeholder="选填" />
+          </el-form-item>
+        </el-form>
+      </div>
+
+      <template #footer>
+        <el-button @click="shipVisible = false">取消</el-button>
+        <el-button type="primary" :loading="shipSubmitting" @click="submitShip">确认发货</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 退货确认接收弹窗 -->
+    <el-dialog
+      v-model="receiveVisible"
+      :title="`确认接收 · ${receiveRow?.orderNo ?? ''}`"
+      width="540px"
+      :close-on-click-modal="false"
+    >
+      <div v-if="receiveRow" class="receive-box">
+        <div class="receive-line">
+          <span class="receive-label">客户</span>
+          <span class="receive-value">{{ receiveRow.receiverName || '—' }}</span>
+        </div>
+        <div class="receive-line">
+          <span class="receive-label">回收商品</span>
+          <span class="receive-value">{{ receiveRow.productSummary }} · {{ receiveRow.totalQuantity }} 件</span>
+        </div>
+        <div class="receive-line">
+          <span class="receive-label">当前状态</span>
+          <el-tag size="small" type="warning" effect="light">{{ receiveRow.statusText }}</el-tag>
+        </div>
+      </div>
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        class="ship-tip"
+        title="确认后回收单进入「待验货」，可到回收列表继续验货收购或退回；快递信息可在此补录。"
+      />
+      <el-form :model="receiveForm" label-width="86px">
+        <el-form-item label="快递公司">
+          <el-input v-model="receiveForm.expressCompany" maxlength="50" placeholder="客户寄回的快递公司，可空" />
+        </el-form-item>
+        <el-form-item label="快递单号">
+          <el-input v-model="receiveForm.trackingNo" maxlength="60" placeholder="客户寄回的运单号，可空" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="receiveVisible = false">取消</el-button>
+        <el-button type="primary" :loading="receiveSubmitting" @click="submitReceive">确认接收</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 物流单编辑弹窗（仅历史手工「已创建 C」单保留：表头可改，明细沿用原单） -->
+    <el-dialog
+      v-model="editVisible"
+      :title="`编辑物流单 · ${editForm.orderNo}`"
       width="900px"
       destroy-on-close
       :close-on-click-modal="false"
     >
-      <el-form :model="form" label-width="92px" class="order-form">
+      <el-form :model="editForm" label-width="92px" class="order-form">
         <div class="form-section">基础信息</div>
         <el-row :gutter="16">
           <el-col :span="8">
             <el-form-item label="物流单号">
-              <el-input v-model="form.orderNo" placeholder="留空自动生成" />
+              <el-input v-model="editForm.orderNo" disabled />
             </el-form-item>
           </el-col>
           <el-col :span="8">
             <el-form-item label="物流供应商">
-              <el-select v-model="form.supplierCode" clearable placeholder="选择快递公司" style="width: 100%">
+              <el-select v-model="editForm.supplierCode" clearable placeholder="选择快递公司" style="width: 100%">
                 <el-option v-for="s in dict.suppliers" :key="s.code" :label="s.label" :value="s.code" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="8">
             <el-form-item label="运单号">
-              <el-input v-model="form.waybillNo" placeholder="快递单号，可后补" />
+              <el-input v-model="editForm.waybillNo" placeholder="快递单号，可后补" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -822,21 +1255,21 @@ onMounted(async () => {
         <el-row :gutter="16">
           <el-col :span="8">
             <el-form-item label="省">
-              <el-select v-model="form.originProvince" filterable placeholder="选择省份" style="width: 100%" @change="handleOriginProvinceChange">
+              <el-select v-model="editForm.originProvince" filterable placeholder="选择省份" style="width: 100%" @change="handleEditOriginProvinceChange">
                 <el-option v-for="p in dict.provinces" :key="p.name" :label="p.name" :value="p.name" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="8">
             <el-form-item label="市">
-              <el-select v-model="form.originCity" filterable placeholder="选择城市" style="width: 100%">
-                <el-option v-for="c in originCities" :key="c" :label="c" :value="c" />
+              <el-select v-model="editForm.originCity" filterable placeholder="选择城市" style="width: 100%">
+                <el-option v-for="c in editOriginCities" :key="c" :label="c" :value="c" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="8">
             <el-form-item label="区 / 县">
-              <el-input v-model="form.originDistrict" placeholder="选填" />
+              <el-input v-model="editForm.originDistrict" placeholder="选填" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -845,26 +1278,26 @@ onMounted(async () => {
         <el-row :gutter="16">
           <el-col :span="8">
             <el-form-item label="省" required>
-              <el-select v-model="form.destProvince" filterable placeholder="选择省份" style="width: 100%" @change="handleDestProvinceChange">
+              <el-select v-model="editForm.destProvince" filterable placeholder="选择省份" style="width: 100%" @change="handleEditDestProvinceChange">
                 <el-option v-for="p in dict.provinces" :key="p.name" :label="p.name" :value="p.name" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="8">
             <el-form-item label="市">
-              <el-select v-model="form.destCity" filterable placeholder="选择城市" style="width: 100%">
-                <el-option v-for="c in destCities" :key="c" :label="c" :value="c" />
+              <el-select v-model="editForm.destCity" filterable placeholder="选择城市" style="width: 100%">
+                <el-option v-for="c in editDestCities" :key="c" :label="c" :value="c" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="8">
             <el-form-item label="区 / 县">
-              <el-input v-model="form.destDistrict" placeholder="选填" />
+              <el-input v-model="editForm.destDistrict" placeholder="选填" />
             </el-form-item>
           </el-col>
           <el-col :span="24">
             <el-form-item label="详细地址">
-              <el-input v-model="form.destAddress" placeholder="街道、门牌号、楼栋" />
+              <el-input v-model="editForm.destAddress" placeholder="街道、门牌号、楼栋" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -873,91 +1306,43 @@ onMounted(async () => {
         <el-row :gutter="16">
           <el-col :span="8">
             <el-form-item label="姓名">
-              <el-input v-model="form.receiverName" placeholder="收件人姓名" />
+              <el-input v-model="editForm.receiverName" placeholder="收件人姓名" />
             </el-form-item>
           </el-col>
           <el-col :span="8">
             <el-form-item label="电话">
-              <el-input v-model="form.receiverPhone" placeholder="联系电话" />
+              <el-input v-model="editForm.receiverPhone" placeholder="联系电话" />
             </el-form-item>
           </el-col>
           <el-col :span="8">
             <el-form-item label="运费（元）">
-              <el-input-number v-model="form.freightAmount" :min="0" :precision="2" :step="1" style="width: 100%" controls-position="right" />
+              <el-input-number v-model="editForm.freightAmount" :min="0" :precision="2" :step="1" style="width: 100%" controls-position="right" />
             </el-form-item>
           </el-col>
         </el-row>
 
-        <div class="form-section items-section">
-          <span>手办明细</span>
-          <el-button link type="primary" @click="addItem">
-            <el-icon><Plus /></el-icon>
-            添加一行
-          </el-button>
-        </div>
-
-        <el-table :data="form.items" size="small" border class="items-table">
-          <el-table-column label="手办（按名称搜索）" min-width="260">
+        <div class="form-section">手办明细（沿用原单明细，不可修改）</div>
+        <el-table :data="editItems" size="small" border class="items-table">
+          <el-table-column label="手办" min-width="240">
             <template #default="{ row }">
-              <el-select
-                v-model="row.productId"
-                filterable
-                remote
-                clearable
-                :remote-method="searchProducts"
-                :loading="productLoading"
-                placeholder="输入商品名称搜索"
-                style="width: 100%"
-              >
-                <el-option v-for="p in productOptions" :key="p.id" :label="p.name" :value="p.id">
-                  <span>{{ p.name }}</span>
-                  <span class="option-sub">{{ p.code || '' }}</span>
-                </el-option>
-              </el-select>
+              <div class="cell-main">{{ row.productName }}</div>
+              <div class="cell-sub">{{ row.productCode || '无货号' }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="件数" width="118">
-            <template #default="{ row }">
-              <el-input-number
-                v-model="row.quantity"
-                :min="1"
-                :max="9999"
-                size="small"
-                controls-position="right"
-                style="width: 90px"
-              />
-            </template>
-          </el-table-column>
-          <el-table-column label="重量" width="95" align="right">
-            <template #default="{ row }">{{ weightLabel(itemWeight(row)) }}</template>
-          </el-table-column>
-          <el-table-column label="备注" min-width="140">
-            <template #default="{ row }">
-              <el-input v-model="row.remark" size="small" placeholder="选填" />
-            </template>
-          </el-table-column>
-          <el-table-column label="" width="62" align="center">
-            <template #default="{ $index }">
-              <el-button link type="danger" :disabled="form.items.length <= 1" @click="removeItem($index)">
-                删除
-              </el-button>
-            </template>
+          <el-table-column prop="quantity" label="件数" width="80" align="center" />
+          <el-table-column label="重量" width="100" align="right">
+            <template #default="{ row }">{{ row.weightLabel }}</template>
           </el-table-column>
         </el-table>
 
-        <div class="items-total">
-          合计 {{ formTotals.quantity }} 件 · {{ formTotals.weightLabel }}
-          <span class="items-total-tip">重量按商品档案的带盒重量自动计算</span>
-        </div>
-
         <el-form-item label="备注" class="remark-item">
-          <el-input v-model="form.remark" type="textarea" :rows="2" placeholder="选填" />
+          <el-input v-model="editForm.remark" type="textarea" :rows="2" placeholder="选填" />
         </el-form-item>
       </el-form>
 
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submit">保存</el-button>
+        <el-button @click="editVisible = false">取消</el-button>
+        <el-button type="primary" :loading="editSubmitting" @click="submitEdit">保存</el-button>
       </template>
     </el-dialog>
   </div>
@@ -974,7 +1359,7 @@ onMounted(async () => {
 /* 统计卡 */
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: 14px;
 }
 
@@ -1048,17 +1433,20 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 14px;
+  min-width: 0;
 }
 
 .head-tip {
   font-size: 12px;
   color: #909399;
+  text-align: right;
+  line-height: 1.5;
 }
 
 .query-form {
   display: flex;
   flex-wrap: wrap;
-  gap: 16px 24px;
+  gap: 16px 20px;
   align-items: flex-end;
 }
 
@@ -1085,7 +1473,6 @@ onMounted(async () => {
   padding-bottom: 12px;
 }
 
-/* 操作列：按钮一律单行排列，窄屏也不换行，避免「更多」掉到第二行 */
 :deep(.action-cell .cell) {
   white-space: nowrap;
   padding-left: 10px;
@@ -1101,6 +1488,13 @@ onMounted(async () => {
   margin-right: 0;
 }
 
+.no-btn {
+  padding: 0;
+  height: auto;
+  font-size: 13px;
+  font-weight: 500;
+}
+
 .cell-main {
   font-size: 13px;
   color: #303133;
@@ -1111,6 +1505,22 @@ onMounted(async () => {
   font-size: 12px;
   color: #909399;
   line-height: 1.5;
+}
+
+.muted {
+  color: #a8abb2;
+}
+
+.source-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.source-no {
+  font-size: 12px;
+  color: #909399;
 }
 
 .pager {
@@ -1137,6 +1547,10 @@ onMounted(async () => {
   font-weight: 600;
   color: #303133;
   margin-right: 8px;
+}
+
+.detail-source {
+  margin-left: 6px;
 }
 
 .detail-route {
@@ -1180,41 +1594,58 @@ onMounted(async () => {
   line-height: 1.2;
 }
 
-.items-section {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 6px;
-  border-left-color: #67c23a;
+.ship-section {
+  margin-top: 14px;
+}
+
+.ship-tip {
+  margin-bottom: 12px;
+}
+
+.ship-items {
+  margin-bottom: 14px;
 }
 
 .items-table {
   margin-bottom: 8px;
 }
 
-.items-total {
-  text-align: right;
-  font-size: 13px;
-  font-weight: 600;
-  color: #303133;
-  padding: 4px 2px 10px;
-}
-
-.items-total-tip {
-  margin-left: 10px;
-  font-size: 12px;
-  font-weight: 400;
-  color: #909399;
-}
-
 .remark-item {
   margin-top: 6px;
 }
 
-.option-sub {
-  float: right;
+.receive-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  background: #fafafa;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+}
+
+.receive-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.receive-label {
+  width: 64px;
   color: #909399;
-  font-size: 12px;
-  margin-left: 12px;
+  flex-shrink: 0;
+}
+
+.receive-value {
+  color: #303133;
+  font-weight: 500;
+}
+
+@media (max-width: 1366px) {
+  .head-tip {
+    display: none;
+  }
 }
 </style>

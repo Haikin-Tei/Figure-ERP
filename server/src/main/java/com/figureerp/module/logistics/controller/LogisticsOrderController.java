@@ -5,9 +5,15 @@ import com.figureerp.common.result.Result;
 import com.figureerp.module.logistics.dto.LogisticsOrderQuery;
 import com.figureerp.module.logistics.dto.LogisticsOrderSaveRequest;
 import com.figureerp.module.logistics.dto.LogisticsOrderStatusRequest;
+import com.figureerp.module.logistics.dto.LogisticsReceiveRequest;
+import com.figureerp.module.logistics.dto.LogisticsShipRequest;
+import com.figureerp.module.logistics.dto.LogisticsTaskQuery;
 import com.figureerp.module.logistics.service.LogisticsOrderService;
+import com.figureerp.module.logistics.service.LogisticsTaskService;
 import com.figureerp.module.logistics.vo.LogisticsOrderSummaryVO;
 import com.figureerp.module.logistics.vo.LogisticsOrderVO;
+import com.figureerp.module.logistics.vo.LogisticsTaskSummaryVO;
+import com.figureerp.module.logistics.vo.LogisticsTaskVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -26,20 +32,52 @@ import java.util.Map;
 /**
  * 物流单接口（物流管理 → 物流单列表 页面使用）。
  * <p>
- * 状态流转单独一个接口（{@code PUT /{id}/status}），不塞进保存接口：
- * 录单和「包裹交给快递了」是两件事，混在一起容易出现「编辑一下备注顺便把状态改乱」。
+ * 页面已改版为「混合物流任务列表」（LOD-09 / LOD-10）：把销售待发货、退货（回收单）待接收
+ * 和已生成的物流单统一展示，操作列直接做「发货物流」（LOD-11）与「确认接收」（LOD-12）。
+ * 原有物流单 CRUD / 状态流转（LOD-01~08）继续保留：详情、确认到达、编辑、取消与手工单兼容。
  * <p>
  * 查询对所有登录用户开放（客服、销售都要查包裹到哪了）；
  * 新增 / 编辑 / 删除 / 状态流转只给物流岗与管理级，权限校验在
  * {@link LogisticsOrderService} 内部完成。
  */
-@Tag(name = "物流单", description = "发货运输单：单号/供应商/运单号/收发地址/手办明细/状态流转")
+@Tag(name = "物流单", description = "发货运输单：混合任务列表 / 发货物流 / 退货确认接收 / 物流单维护")
 @RestController
 @RequestMapping("/api/logistics/orders")
 @RequiredArgsConstructor
 public class LogisticsOrderController {
 
     private final LogisticsOrderService logisticsOrderService;
+    private final LogisticsTaskService logisticsTaskService;
+
+    @Operation(summary = "物流任务混合列表",
+            description = "销售订单待发货 + 物流单（C/T/A/X）+ 回收单待接收/已接收，按来源/状态/关键字/创建日期筛选，创建时间倒序")
+    @GetMapping("/tasks")
+    public Result<PageResult<LogisticsTaskVO>> tasks(@Valid LogisticsTaskQuery query) {
+        return Result.success(logisticsTaskService.pageTasks(query));
+    }
+
+    @Operation(summary = "物流任务统计",
+            description = "待发货 / 待接收 / 已接收 / 已创建 / 运输中 / 已到达 / 已取消 + 本月新增与本月到达")
+    @GetMapping("/tasks/summary")
+    public Result<LogisticsTaskSummaryVO> taskSummary() {
+        return Result.success(logisticsTaskService.taskSummary());
+    }
+
+    @Operation(summary = "销售订单发货物流",
+            description = "仅「待发货」销售单可发：生成物流单（运输中，来源=销售订单，明细按销售单快照）并回写销售单为已发货")
+    @PostMapping("/ship")
+    public Result<Long> ship(@Valid @RequestBody LogisticsShipRequest req) {
+        return Result.success("已发货，物流单已生成", logisticsOrderService.shipFromSalesOrder(req));
+    }
+
+    @Operation(summary = "退货（回收单）确认接收",
+            description = "物流单列表的待接收行使用：回收单 P 待收货 → R 待验货，可补录快递公司 / 快递单号；物流岗、销售岗或主管级及以上可操作")
+    @PostMapping("/returns/{id}/receive")
+    public Result<Void> confirmReturn(@PathVariable Long id,
+                                      @Valid @RequestBody(required = false) LogisticsReceiveRequest req) {
+        logisticsOrderService.confirmReturnReceipt(id, req);
+        return Result.success("已确认接收，退货单进入待验货", null);
+    }
 
     @Operation(summary = "分页查询物流单",
             description = "支持单号/运单号/收件人/电话/商品名模糊，按状态/供应商/创建日期区间过滤，创建时间倒序")

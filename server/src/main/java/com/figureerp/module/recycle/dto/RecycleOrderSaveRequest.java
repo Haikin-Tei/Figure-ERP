@@ -30,6 +30,11 @@ public class RecycleOrderSaveRequest {
     @Size(max = 40, message = "回收单号最多 40 个字符")
     private String recycleNo;
 
+    @Schema(description = "展示图片 URL（单张，可空；/api/product/upload 返回的 /uploads/... 或外链），传空清空",
+            example = "/uploads/products/43b0f93b-38d8-438e-958c-94d12b66e3c1.jpg")
+    @Size(max = 500, message = "展示图片地址最多 500 个字符")
+    private String imageUrl;
+
     @Schema(description = "关联大客户 id（key_customer.id），可空；散客不填", example = "1")
     private Long customerId;
 

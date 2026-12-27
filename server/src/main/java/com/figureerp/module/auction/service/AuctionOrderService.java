@@ -35,6 +35,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -47,13 +48,15 @@ import java.util.stream.Collectors;
  * 业务约定：
  * <ul>
  *   <li><b>一件拍品一条记录</b>：直播间按「一口价」成交（不设竞价过程），
- *       拍品多为二手闲置手办，记录是否二手与成色（全新未拆 / 已拆未摆 / 已摆无盒 / 有损缺件）；</li>
+ *       拍品多为二手闲置手办，记录是否二手与产品状态（多选：全新未拆 / 已拆未摆 / 已摆无盒 / 有损缺件），
+ *       可上传一张展示图片方便辨认；</li>
  *   <li><b>金额只在后端算</b>：成交金额 = 一口价 × 件数，前端只显示；</li>
  *   <li><b>不扣库存</b>：与销售订单同一口径，订单只记交易事实，出库走出入库单；</li>
  *   <li><b>状态沿用销售订单状态机</b>：P 待发货 → S 已发货 → D 已完成，P / S 可取消成 X；
  *       待发货可编辑，待发货与已取消可删除。</li>
  * </ul>
  * 权限：查询对所有登录用户开放；新增 / 编辑 / 状态流转 / 删除限销售岗或主管级及以上。
+ * 买家电话：列表分页不下发明文（只给 customerPhoneMasked），完整号码只在详情返回。
  */
 @Slf4j
 @Service
@@ -114,7 +117,8 @@ public class AuctionOrderService {
         w.orderByDesc(AuctionOrder::getAuctionTime).orderByDesc(AuctionOrder::getId);
 
         Page<AuctionOrder> page = auctionOrderMapper.selectPage(new Page<>(q.getPage(), q.getSize()), w);
-        PageResult<AuctionOrderVO> result = PageResult.of(page, o -> AuctionOrderConverter.toVO(o, canWrite));
+        // 列表脱敏：不下发明文手机号，只给掩码；前端点「眼睛」再调详情接口取完整号码
+        PageResult<AuctionOrderVO> result = PageResult.of(page, o -> AuctionOrderConverter.toVO(o, canWrite, false));
         annotateWarehouses(result.records());
         return result;
     }
@@ -150,10 +154,10 @@ public class AuctionOrderService {
         return data;
     }
 
-    /** 拍卖订单详情 */
+    /** 拍卖订单详情（返回完整买家电话，供列表「眼睛」查看与编辑回填） */
     public AuctionOrderVO detail(Long id) {
         SysUser me = currentUserService.require();
-        AuctionOrderVO vo = AuctionOrderConverter.toVO(getExisting(id), canWrite(me));
+        AuctionOrderVO vo = AuctionOrderConverter.toVO(getExisting(id), canWrite(me), true);
         annotateWarehouses(List.of(vo));
         return vo;
     }
@@ -206,13 +210,14 @@ public class AuctionOrderService {
         // 会把「清空成色 / 客户 / 收货地址」当成「不修改」
         auctionOrderMapper.update(null, Wrappers.<AuctionOrder>lambdaUpdate()
                 .eq(AuctionOrder::getId, id)
+                .set(AuctionOrder::getImageUrl, draft.getImageUrl())
                 .set(AuctionOrder::getAuctionSession, draft.getAuctionSession())
                 .set(AuctionOrder::getAuctionTime, draft.getAuctionTime())
                 .set(AuctionOrder::getProductId, draft.getProductId())
                 .set(AuctionOrder::getProductName, draft.getProductName())
                 .set(AuctionOrder::getProductCode, draft.getProductCode())
                 .set(AuctionOrder::getSecondHand, draft.getSecondHand())
-                .set(AuctionOrder::getItemCondition, draft.getItemCondition())
+                .set(AuctionOrder::getProductStatus, draft.getProductStatus())
                 .set(AuctionOrder::getPrice, draft.getPrice())
                 .set(AuctionOrder::getQuantity, draft.getQuantity())
                 .set(AuctionOrder::getTotalAmount, draft.getTotalAmount())
@@ -321,22 +326,17 @@ public class AuctionOrderService {
                 ? trimToNull(req.getCustomerPhone())
                 : (customer == null ? null : trimToNull(customer.getPhone())));
 
+        order.setImageUrl(trimToNull(req.getImageUrl()));
         order.setAuctionSession(trimToNull(req.getAuctionSession()));
         order.setAuctionTime(req.getAuctionTime());
         order.setProductId(req.getProductId());
         order.setProductName(req.getProductName().trim());
         order.setProductCode(trimToNull(req.getProductCode()));
 
-        // 拍品类型：传 null 按二手处理；只有二手才记成色，全新强制清空成色
+        // 拍品类型：传 null 按二手处理；产品状态多选（二手 / 全新均可选、可空），校验后去重逗号拼接
         boolean secondHand = req.getSecondHand() == null || Boolean.TRUE.equals(req.getSecondHand());
         order.setSecondHand(secondHand);
-        String condition = trimToNull(req.getItemCondition());
-        if (!secondHand) {
-            condition = null;
-        } else if (condition != null && !AuctionItemCondition.isValid(condition)) {
-            throw new BusinessException(ResultCode.PARAM_INVALID, "拍品成色不存在：" + condition);
-        }
-        order.setItemCondition(condition);
+        order.setProductStatus(resolveProductStatuses(req.getProductStatuses()));
 
         BigDecimal price = nz(req.getPrice()).setScale(2, RoundingMode.HALF_UP);
         if (price.signum() <= 0) {
@@ -357,6 +357,30 @@ public class AuctionOrderService {
         order.setAddressDetail(trimToNull(req.getAddressDetail()));
         order.setReceiverAddress(resolveReceiverAddress(req));
         order.setRemark(trimToNull(req.getRemark()));
+    }
+
+    /* ---------- 产品状态（多选） ---------- */
+
+    /**
+     * 产品状态多选：逐个校验合法编码（MISB / OPENED / DISPLAYED / DAMAGED），去重保序，
+     * 以逗号拼接落库；全空（或全是空白）返回 null 表示清空。
+     */
+    private String resolveProductStatuses(List<String> codes) {
+        if (codes == null || codes.isEmpty()) {
+            return null;
+        }
+        LinkedHashSet<String> clean = new LinkedHashSet<>();
+        for (String code : codes) {
+            String value = trimToNull(code);
+            if (value == null) {
+                continue;
+            }
+            if (!AuctionItemCondition.isValid(value)) {
+                throw new BusinessException(ResultCode.PARAM_INVALID, "产品状态不存在：" + value);
+            }
+            clean.add(value);
+        }
+        return clean.isEmpty() ? null : String.join(",", clean);
     }
 
     /* ---------- 发货地址（发货仓库） ---------- */

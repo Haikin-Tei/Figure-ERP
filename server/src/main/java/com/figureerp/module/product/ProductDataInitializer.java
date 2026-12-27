@@ -34,7 +34,8 @@ public class ProductDataInitializer implements ApplicationRunner {
 
     private record Seed(
             String name, String code, String brand, String series, String character,
-            String material, double length, double width, double height, int weight, String remark
+            String material, double length, double width, double height, int weight,
+            double retail, String remark
     ) {}
 
     @Override
@@ -49,17 +50,17 @@ public class ProductDataInitializer implements ApplicationRunner {
 
             List<Seed> seeds = List.of(
                     new Seed("初音未来 雪未来 1/7 手办", "GSC-001", "Good Smile Company", "Scale", "初音未来",
-                            "PVC/ABS", 18.0, 18.0, 28.5, 1200, "冬季限定款，带特效件"),
+                            "PVC/ABS", 18.0, 18.0, 28.5, 1200, 899.00, "冬季限定款，带特效件"),
                     new Seed("明日香 测试用 1/6 手办", "ALTER-220", "ALTER", "Scale", "明日香",
-                            "PVC/ABS", 22.0, 20.0, 30.0, 1500, "合金底座"),
+                            "PVC/ABS", 22.0, 20.0, 30.0, 1500, 1080.00, "合金底座"),
                     new Seed("ねんどろいど 御坂美琴", "GSC-N123", "Good Smile Company", "Nendoroid", "御坂美琴",
-                            "PVC/ABS", 10.0, 10.0, 10.0, 380, "可换表情 + 武器配件"),
+                            "PVC/ABS", 10.0, 10.0, 10.0, 380, 329.00, "可换表情 + 武器配件"),
                     new Seed("蕾姆 1/7 手办（和风版）", "FIGMA-R01", "Max Factory", "figma", "蕾姆",
-                            "PVC/ABS", 14.0, 12.0, 16.0, 720, "可动关节，含可替换手型"),
+                            "PVC/ABS", 14.0, 12.0, 16.0, 720, 699.00, "可动关节，含可替换手型"),
                     new Seed("鏈鋸人 帕瓦 1/7 手办", "SEGA-P07", "SEGA", "Scale", "帕瓦",
-                            "PVC/ABS", 16.0, 15.0, 24.0, 980, "血之恶魔造型"),
+                            "PVC/ABS", 16.0, 15.0, 24.0, 980, 759.00, "血之恶魔造型"),
                     new Seed("Hatsune Miku 樱花版", "GSC-002", "Good Smile Company", "Scale", "初音未来",
-                            "PVC/ABS", 19.0, 19.0, 26.5, 1100, "春季限定，半透明材质")
+                            "PVC/ABS", 19.0, 19.0, 26.5, 1100, 869.00, "春季限定，半透明材质")
             );
 
             for (Seed s : seeds) {
@@ -74,6 +75,7 @@ public class ProductDataInitializer implements ApplicationRunner {
                 p.setWidthCm(BigDecimal.valueOf(s.width));
                 p.setHeightCm(BigDecimal.valueOf(s.height));
                 p.setWeightWithBox(s.weight);
+                p.setRetailPrice(BigDecimal.valueOf(s.retail));
                 p.setRemark(s.remark);
                 p.setStatus(1);
                 productMapper.insert(p);

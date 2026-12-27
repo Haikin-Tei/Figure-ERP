@@ -1,5 +1,6 @@
 package com.figureerp.module.presale.converter;
 
+import com.figureerp.common.util.PrivacyUtil;
 import com.figureerp.module.presale.constant.PresaleStatus;
 import com.figureerp.module.presale.entity.PresaleOrder;
 import com.figureerp.module.presale.vo.PresaleOrderVO;
@@ -19,10 +20,11 @@ public final class PresaleOrderConverter {
     }
 
     /**
-     * @param order    实体
-     * @param canWrite 当前用户能否维护预售订单（销售岗或主管级及以上）
+     * @param order       实体
+     * @param canWrite    当前用户能否维护预售订单（销售岗或主管级及以上）
+     * @param exposePhone 是否下发完整客户电话：列表（PRS-01）传 false 只给掩码，详情（PRS-04）传 true
      */
-    public static PresaleOrderVO toVO(PresaleOrder order, boolean canWrite) {
+    public static PresaleOrderVO toVO(PresaleOrder order, boolean canWrite, boolean exposePhone) {
         PresaleOrderVO vo = new PresaleOrderVO();
         vo.setId(order.getId());
         vo.setPresaleNo(order.getPresaleNo());
@@ -38,7 +40,8 @@ public final class PresaleOrderConverter {
         vo.setArrivalNote(order.getArrivalNote());
         vo.setCustomerId(order.getCustomerId());
         vo.setCustomerName(order.getCustomerName());
-        vo.setCustomerPhone(order.getCustomerPhone());
+        vo.setCustomerPhone(exposePhone ? order.getCustomerPhone() : null);
+        vo.setCustomerPhoneMasked(PrivacyUtil.maskPhone(order.getCustomerPhone()));
         vo.setWarehouseId(order.getWarehouseId());
         vo.setProvince(order.getProvince());
         vo.setCity(order.getCity());

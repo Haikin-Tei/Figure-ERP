@@ -1,7 +1,10 @@
 package com.figureerp.module.recycle;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.figureerp.module.customer.entity.KeyCustomer;
 import com.figureerp.module.customer.mapper.KeyCustomerMapper;
+import com.figureerp.module.product.entity.FigureProduct;
+import com.figureerp.module.product.mapper.FigureProductMapper;
 import com.figureerp.module.recycle.constant.RecycleItemCondition;
 import com.figureerp.module.recycle.constant.RecycleStatus;
 import com.figureerp.module.recycle.entity.RecycleOrder;
@@ -18,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -43,6 +47,7 @@ public class RecycleOrderDataInitializer implements ApplicationRunner {
 
     private final RecycleOrderMapper recycleMapper;
     private final KeyCustomerMapper customerMapper;
+    private final FigureProductMapper productMapper;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -57,6 +62,20 @@ public class RecycleOrderDataInitializer implements ApplicationRunner {
             // 客户档案按姓名建索引，用于挂 customer_id；表为空或没有演示客户时按散客处理
             Map<String, KeyCustomer> customers = customerMapper.selectList(null).stream()
                     .collect(Collectors.toMap(KeyCustomer::getName, Function.identity(), (a, b) -> a));
+
+            // 从启用的演示商品里各取一张已上传图片，给演示回收单配展示图；没有则留空
+            List<String> demoImages = new ArrayList<>();
+            for (FigureProduct product : productMapper.selectList(Wrappers.<FigureProduct>lambdaQuery()
+                    .eq(FigureProduct::getStatus, 1)
+                    .orderByAsc(FigureProduct::getId))) {
+                if (demoImages.size() >= 5) {
+                    break;
+                }
+                String image = firstUploadImage(product.getImages());
+                if (image != null && !demoImages.contains(image)) {
+                    demoImages.add(image);
+                }
+            }
             LocalDateTime now = LocalDateTime.now().withNano(0);
 
             // 1) 待收货：客户已同意寄回，还没填快递单号
@@ -64,6 +83,7 @@ public class RecycleOrderDataInitializer implements ApplicationRunner {
                     "初音未来 1/7 手办 日版初版（带特典）", RecycleItemCondition.MISB, 1,
                     "650.00", "600.00", null, null, "客户微信确认寄回，等快递单号（演示数据）",
                     RecycleStatus.PENDING);
+            pending.setImageUrl(imageAt(demoImages, 0));
             recycleMapper.insert(pending);
 
             // 2) 待验货：货已到工作室，等验货
@@ -72,6 +92,7 @@ public class RecycleOrderDataInitializer implements ApplicationRunner {
                     "800.00", "750.00", "顺丰速运", "SF1234567890", "客户说仅开盒检查过（演示数据）",
                     RecycleStatus.RECEIVED);
             received.setReceivedTime(now.minusHours(3));
+            received.setImageUrl(imageAt(demoImages, 1));
             recycleMapper.insert(received);
 
             // 3) 已收购：验货通过并已打款
@@ -83,6 +104,7 @@ public class RecycleOrderDataInitializer implements ApplicationRunner {
             purchased.setReceivedTime(now.minusDays(4));
             purchased.setPurchasedTime(now.minusDays(3));
             purchased.setPayTime(now.minusDays(3));
+            purchased.setImageUrl(imageAt(demoImages, 2));
             recycleMapper.insert(purchased);
 
             // 4) 已退回：验货未达收购标准
@@ -92,6 +114,7 @@ public class RecycleOrderDataInitializer implements ApplicationRunner {
                     RecycleStatus.REJECTED);
             rejected.setReceivedTime(now.minusDays(5));
             rejected.setRejectReason("盒体严重压损、配件缺失，未达收购标准，已寄回客户");
+            rejected.setImageUrl(imageAt(demoImages, 3));
             recycleMapper.insert(rejected);
 
             // 5) 已取消：建单后客户反悔，可删除的样本
@@ -99,6 +122,7 @@ public class RecycleOrderDataInitializer implements ApplicationRunner {
                     "明日香 粘土人 再版", RecycleItemCondition.MISB, 1,
                     "300.00", "260.00", null, null, "客户临时决定不卖了（演示数据）",
                     RecycleStatus.CANCELLED);
+            cancelled.setImageUrl(imageAt(demoImages, 4));
             recycleMapper.insert(cancelled);
 
             log.warn("已生成 5 条回收单演示数据（覆盖待收货 / 待验货 / 已收购 / 已退回 / 已取消）");
@@ -135,5 +159,27 @@ public class RecycleOrderDataInitializer implements ApplicationRunner {
         o.setOperator("系统管理员");
         o.setCreateTime(createTime);
         return o;
+    }
+
+    /** 取商品 images 中首个已上传图片（/uploads/...），没有则返回 null */
+    private static String firstUploadImage(String images) {
+        if (images == null || images.isBlank()) {
+            return null;
+        }
+        for (String url : images.split(",")) {
+            String value = url == null ? null : url.trim();
+            if (value != null && value.startsWith("/uploads/")) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    /** 演示图按序号取（不足时循环，空列表返回 null） */
+    private static String imageAt(List<String> images, int index) {
+        if (images == null || images.isEmpty()) {
+            return null;
+        }
+        return images.get(index % images.size());
     }
 }

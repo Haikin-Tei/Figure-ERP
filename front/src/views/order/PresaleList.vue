@@ -17,6 +17,7 @@
         预告新货预售：客户先付一部分定金，货到后通知补尾款。交期不定、不受时效影响，系统不设到期或自动取消。
         状态流转「待付定金 → 已付定金 → 待付尾款 → 已完成」，待付定金 / 已付定金 / 待付尾款可取消；
         只有「待付定金」或「已取消」可删除，已收定金 / 已完成的订单请保留对账。
+        客户手机号默认打码（如 138****8001），点操作栏眼睛查看完整号码、再点隐藏。
       </p>
 
       <!-- 关键指标 -->
@@ -89,7 +90,7 @@
 
       <!-- 表格 -->
       <el-table v-loading="loading" :data="list" stripe border row-key="id" class="presale-table">
-        <el-table-column label="预售单号 / 下单时间" min-width="192">
+        <el-table-column label="预售单号 / 下单时间" min-width="170">
           <template #default="{ row }">
             <div class="name-cell">
               <span class="w-name">{{ row.presaleNo }}</span>
@@ -99,7 +100,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="预售商品" min-width="228">
+        <el-table-column label="预售商品" min-width="196">
           <template #default="{ row }">
             <div class="name-cell">
               <span class="ellipsis" :title="row.productName">{{ row.productName }}</span>
@@ -114,7 +115,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="金额 / 定金 / 尾款" width="176" align="right">
+        <el-table-column label="金额 / 定金 / 尾款" width="158" align="right">
           <template #default="{ row }">
             <div class="name-cell amount-cell">
               <span class="amount">{{ money(row.totalAmount) }}</span>
@@ -124,19 +125,19 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="客户" min-width="152">
+        <el-table-column label="客户" min-width="132">
           <template #default="{ row }">
             <div class="name-cell">
               <span class="customer-line">
                 <span>{{ row.customerName || '—' }}</span>
                 <el-tag v-if="row.customerId" size="small" type="primary" effect="plain">大客户</el-tag>
               </span>
-              <span class="muted">{{ row.customerPhone || '未留电话' }}</span>
+              <span class="muted phone-text">{{ revealedPhones[row.id] || row.customerPhoneMasked || '未留电话' }}</span>
             </div>
           </template>
         </el-table-column>
 
-        <el-table-column label="状态" width="104" align="center">
+        <el-table-column label="状态" width="88" align="center">
           <template #default="{ row }">
             <div class="status-cell">
               <el-tag :type="statusTagType(row.status)" effect="light" size="small">{{ row.statusText }}</el-tag>
@@ -145,12 +146,39 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="152" align="center" fixed="right">
+        <el-table-column label="操作" width="176" align="center" fixed="right">
           <template #default="{ row }">
             <div class="op-bar">
+              <el-tooltip
+                :content="
+                  !row.customerPhoneMasked
+                    ? '该客户未留电话'
+                    : revealedPhones[row.id]
+                      ? '隐藏完整手机号'
+                      : '查看完整手机号'
+                "
+                placement="top"
+                :show-after="200"
+              >
+                <el-button
+                  class="op-icon phone-eye"
+                  :class="{ active: !!revealedPhones[row.id] }"
+                  circle
+                  text
+                  :loading="phoneLoadingId === row.id"
+                  :disabled="!row.customerPhoneMasked"
+                  :aria-label="revealedPhones[row.id] ? '隐藏手机号' : '查看手机号'"
+                  @click="togglePhone(row)"
+                >
+                  <el-icon>
+                    <Hide v-if="revealedPhones[row.id]" />
+                    <View v-else />
+                  </el-icon>
+                </el-button>
+              </el-tooltip>
               <el-tooltip content="查看详情" placement="top" :show-after="200">
                 <el-button class="op-icon" circle text aria-label="查看详情" @click="openDetail(row)">
-                  <el-icon><View /></el-icon>
+                  <el-icon><Document /></el-icon>
                 </el-button>
               </el-tooltip>
               <template v-if="canWrite">
@@ -286,7 +314,9 @@ import {
   CircleClose,
   Clock,
   Delete,
+  Document,
   EditPen,
+  Hide,
   MoreFilled,
   Plus,
   Refresh,
@@ -365,6 +395,8 @@ async function fetchList() {
     const data = await pagePresaleOrdersApi(params)
     list.value = data.records
     total.value = data.total
+    // 刷新 / 翻页 / 搜索后统一恢复打码，已展开的完整手机号需重新点眼睛
+    revealedPhones.value = {}
   } catch {
     list.value = []
     total.value = 0
@@ -491,6 +523,35 @@ async function handleDelete(row: PresaleOrder) {
     await refreshAll()
   } catch {
     /* 拦截器已提示 */
+  }
+}
+
+/* ==================== 客户手机号：点操作栏眼睛查看 / 隐藏 ==================== */
+
+/** 已展开完整手机号的记录：id → 完整号码（列表接口不下发明文，需要时调详情接口取） */
+const revealedPhones = ref<Record<number, string>>({})
+const phoneLoadingId = ref<number | null>(null)
+
+async function togglePhone(row: PresaleOrder) {
+  if (revealedPhones.value[row.id]) {
+    const next = { ...revealedPhones.value }
+    delete next[row.id]
+    revealedPhones.value = next
+    return
+  }
+  if (!row.customerPhoneMasked) return
+  phoneLoadingId.value = row.id
+  try {
+    const full = await getPresaleOrderApi(row.id)
+    if (full.customerPhone) {
+      revealedPhones.value = { ...revealedPhones.value, [row.id]: full.customerPhone }
+    } else {
+      ElMessage.info('该客户未留电话')
+    }
+  } catch {
+    /* 拦截器已提示 */
+  } finally {
+    phoneLoadingId.value = null
   }
 }
 
@@ -697,6 +758,11 @@ onMounted(() => {
   width: 100%;
 }
 
+/* 列较多：收紧单元格左右留白，操作栏 5 个按钮（眼睛 / 详情 / 编辑 / 推进 / 更多）也不换行 */
+.presale-table :deep(.el-table__cell .cell) {
+  padding: 0 8px;
+}
+
 /* 操作栏：统一正方形图标按钮，行高一致不忽高忽低 */
 .op-bar {
   display: inline-flex;
@@ -736,6 +802,20 @@ onMounted(() => {
 
 .op-bar .op-icon.el-button.is-text.el-button--success {
   color: #67c23a;
+}
+
+/* 手机号已展开（眼睛处于「隐藏」态）时用主色高亮，和普通操作区分 */
+.op-bar .op-icon.phone-eye.active.el-button.is-text {
+  color: #409eff;
+  background: #ecf5ff;
+}
+
+.op-bar .op-icon.phone-eye.is-disabled.el-button.is-text {
+  color: #c0c4cc;
+}
+
+.phone-text {
+  font-variant-numeric: tabular-nums;
 }
 
 /* el-dropdown 默认 inline-flex + vertical-align:top 会把「更多」顶高，这里和相邻按钮同一基线 */

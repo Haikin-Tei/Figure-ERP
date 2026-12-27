@@ -21,6 +21,9 @@ public class SalesOrderSummaryVO {
     @Schema(description = "待发货单数")
     private long pending;
 
+    @Schema(description = "待审批单数（低于建议零售价、等待主管审批）")
+    private long pendingApproval;
+
     @Schema(description = "本月下单数（按 order_time 所在自然月）")
     private long monthOrders;
 

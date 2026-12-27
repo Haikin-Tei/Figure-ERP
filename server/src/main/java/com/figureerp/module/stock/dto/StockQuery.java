@@ -6,7 +6,7 @@ import jakarta.validation.constraints.Min;
 import lombok.Data;
 
 /**
- * 库存（手办列表）查询条件。
+ * 库存（手办库存列表）查询条件。
  * <p>
  * 列表按手办聚合，所以筛选条件作用在聚合前的行上：
  * 选了仓库就只汇总该仓库的库存，关键字匹配手办名称 / 货号。

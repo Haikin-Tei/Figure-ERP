@@ -5,12 +5,16 @@ import lombok.Data;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 拍卖订单出参（列表 / 详情共用）。
  * <p>
- * 状态文案、成色文案、二手 / 全新文案以及操作开关（canEdit / canCancel / canDelete /
+ * 状态文案、产品状态中文列表、二手 / 全新文案以及操作开关（canEdit / canCancel / canDelete /
  * nextStatus）都由后端算好，前端照着渲染按钮，不重复写状态机。
+ * <p>
+ * 买家手机号脱敏：列表接口（AUC-01）不下发明文，{@code customerPhone} 恒为 null、
+ * 只给 {@code customerPhoneMasked}；完整手机号只在详情接口（AUC-04）返回。
  */
 @Data
 @Schema(description = "拍卖订单信息")
@@ -20,6 +24,9 @@ public class AuctionOrderVO {
 
     @Schema(description = "拍卖单号", example = "AU202612200001")
     private String auctionNo;
+
+    @Schema(description = "拍品展示图片 URL（单张；可空）", example = "/uploads/products/xxx.jpg")
+    private String imageUrl;
 
     @Schema(description = "直播场次 / 直播间名称")
     private String auctionSession;
@@ -42,11 +49,11 @@ public class AuctionOrderVO {
     @Schema(description = "二手 / 全新文案")
     private String secondHandText;
 
-    @Schema(description = "成色编码：MISB / OPENED / DISPLAYED / DAMAGED")
-    private String itemCondition;
+    @Schema(description = "产品状态编码列表（多选，可空）：MISB / OPENED / DISPLAYED / DAMAGED")
+    private List<String> productStatuses;
 
-    @Schema(description = "成色中文名")
-    private String itemConditionText;
+    @Schema(description = "产品状态中文名列表（顺序与编码一致）")
+    private List<String> productStatusTexts;
 
     @Schema(description = "一口价（元）")
     private BigDecimal price;
@@ -63,8 +70,11 @@ public class AuctionOrderVO {
     @Schema(description = "买家昵称 / 姓名")
     private String customerName;
 
-    @Schema(description = "买家电话")
+    @Schema(description = "买家电话（仅 AUC-04 详情返回完整号码；AUC-01 列表不下发，恒为 null）")
     private String customerPhone;
+
+    @Schema(description = "打码手机号，如 138****8001（列表与详情均返回）")
+    private String customerPhoneMasked;
 
     @Schema(description = "发货仓库 id")
     private Long warehouseId;

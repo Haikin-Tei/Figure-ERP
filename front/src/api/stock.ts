@@ -1,7 +1,7 @@
 import request from './request'
 import type { PageResult } from './warehouse'
 
-/* ---------------- 库存（库存管理 → 手办列表） ---------------- */
+/* ---------------- 库存（库存管理 → 手办库存列表） ---------------- */
 
 /** 库存列表行：一款手办的库存汇总，可能散布在多个库位 */
 export interface StockItem {

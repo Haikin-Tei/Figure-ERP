@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import Layout from '@/components/Layout.vue'
 import { useUserStore } from '@/stores/user'
 import {
+  canMaintainCoupon,
   canMaintainPrepaidOrder,
   canMaintainPrepaidTemplate,
   canMaintainRecycle,
@@ -52,7 +53,7 @@ const routes = [
         path: 'figure',
         name: 'FigureList',
         component: () => import('@/views/stock/FigureList.vue'),
-        meta: { title: '手办列表', icon: 'Goods' }
+        meta: { title: '手办库存列表', icon: 'Goods' }
       },
       {
         path: 'record',
@@ -184,7 +185,7 @@ const routes = [
         path: 'list',
         name: 'RecycleList',
         component: () => import('@/views/recycle/RecycleList.vue'),
-        meta: { title: '二手商品回收', icon: 'RefreshLeft' }
+        meta: { title: '二手商品回收列表', icon: 'RefreshLeft' }
       },
       {
         path: 'create',
@@ -232,6 +233,29 @@ const routes = [
         name: 'PrepaidAfterSale',
         component: () => import('@/views/prepaid/AfterSale.vue'),
         meta: { title: '储值卡售后', icon: 'Wallet' }
+      }
+    ]
+  },
+
+  // 5.3 优惠管理（走 Layout）：创建优惠券（满减 / 折扣，配置客户或客群发放）+ 优惠券列表（发放与核销记录）
+  {
+    path: '/promo',
+    component: Layout,
+    redirect: '/promo/coupon/list',
+    name: 'Promo',
+    meta: { title: '优惠管理', icon: 'Ticket' },
+    children: [
+      {
+        path: 'coupon/create',
+        name: 'CouponCreate',
+        component: () => import('@/views/promo/CouponCreate.vue'),
+        meta: { title: '创建优惠券', icon: 'CirclePlus' }
+      },
+      {
+        path: 'coupon/list',
+        name: 'CouponList',
+        component: () => import('@/views/promo/CouponList.vue'),
+        meta: { title: '优惠券列表', icon: 'Ticket' }
       }
     ]
   },
@@ -457,6 +481,11 @@ router.beforeEach(async (to) => {
   // 储值卡售后（消费 / 退货回退 / 退卡）同样只给销售岗 + 主管级及以上；无权限送回购买记录
   if (to.path === '/prepaid/aftersale' && !canMaintainPrepaidOrder(userStore.userInfo)) {
     return { path: '/prepaid/order/list', replace: true }
+  }
+
+  // 创建优惠券只给主管级及以上；无权限直接输网址送回优惠券列表
+  if (to.path === '/promo/coupon/create' && !canMaintainCoupon(userStore.userInfo)) {
+    return { path: '/promo/coupon/list', replace: true }
   }
 
   // 路由上声明了 roles 的页面，直接输网址也要挡住：

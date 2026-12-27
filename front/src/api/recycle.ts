@@ -1,7 +1,7 @@
 import request from './request'
 import type { PageResult } from './logistics'
 
-/* ---------------- 回收系统（二手商品回收 / 新增回收单） ---------------- */
+/* ---------------- 回收系统（二手商品回收列表 / 新增回收单） ---------------- */
 
 /**
  * 回收单。
@@ -13,11 +13,16 @@ export interface RecycleOrder {
   id: number
   /** 回收单号：RC + yyyyMMdd + 4 位 */
   recycleNo: string
+  /** 展示图片 URL（可空；/uploads/products/... 或外链） */
+  imageUrl?: string | null
   /** 关联大客户 id；散客为空 */
   customerId?: number | null
   /** 客户姓名 / 称呼（建单时快照） */
   customerName: string
+  /** 完整客户电话：仅详情接口返回（列表接口恒为 null / 不下发） */
   customerPhone?: string | null
+  /** 打码客户电话（保留前 3 后 4，如 138****8001），列表与详情都返回 */
+  customerPhoneMasked?: string | null
   /** 回收商品名称 / 描述 */
   itemName: string
   /** 成色编码：MISB / OPENED / DISPLAYED / DAMAGED */
@@ -72,6 +77,8 @@ export interface RecycleOrderQueryParams {
 export interface RecycleOrderSaveParams {
   /** 仅新增生效：留空自动生成 RC + yyyyMMdd + 4 位 */
   recycleNo?: string
+  /** 展示图片 URL；传 null / 空串清空 */
+  imageUrl?: string | null
   customerId?: number | null
   customerName: string
   customerPhone?: string

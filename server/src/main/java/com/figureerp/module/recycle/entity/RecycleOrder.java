@@ -31,6 +31,10 @@ public class RecycleOrder extends BaseEntity {
     /** 回收单号：留空自动生成 RC + yyyyMMdd + 4 位 */
     private String recycleNo;
 
+    /** 展示图片 URL（单张，可空）：/uploads/products/... 或外链，列表「展示图片」列使用 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String imageUrl;
+
     /** 关联大客户 key_customer.id，可空：散客不挂档案 */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long customerId;

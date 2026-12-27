@@ -181,6 +181,8 @@ const form = reactive({
   widthCm: undefined as number | undefined,
   heightCm: undefined as number | undefined,
   weightWithBox: undefined as number | undefined,
+  /** 建议零售价（元）；undefined 表示不设参考价 */
+  retailPrice: undefined as number | undefined,
   status: 1,
   remark: ''
 })
@@ -262,6 +264,7 @@ function openCreate() {
     widthCm: undefined,
     heightCm: undefined,
     weightWithBox: undefined,
+    retailPrice: undefined,
     status: 1,
     remark: ''
   })
@@ -288,6 +291,7 @@ function openEdit(row: FigureProduct) {
     widthCm: row.widthCm ?? undefined,
     heightCm: row.heightCm ?? undefined,
     weightWithBox: row.weightWithBox,
+    retailPrice: row.retailPrice ?? undefined,
     status: row.status,
     remark: row.remark ?? ''
   })
@@ -356,6 +360,8 @@ async function submitForm() {
       weightWithBox: form.weightWithBox as number,
       images,
       status: form.status,
+      // 留空即不设建议零售价（后端按 null 处理，编辑时可清空）
+      retailPrice: form.retailPrice ?? undefined,
       remark: form.remark.trim() || undefined
     }
     if (isEdit.value && editingId.value) {
@@ -474,8 +480,8 @@ onMounted(() => {
         </el-button>
       </div>
 
-      <el-table v-loading="loading" :data="list" border stripe>
-        <el-table-column label="图片" width="170">
+      <el-table v-loading="loading" :data="list" border stripe class="product-table">
+        <el-table-column label="图片" width="144">
           <template #default="{ row }">
             <div v-if="row.images && row.images.length" class="img-gallery">
               <el-image
@@ -493,7 +499,7 @@ onMounted(() => {
             <span v-else class="no-img">暂无图片</span>
           </template>
         </el-table-column>
-        <el-table-column label="商品名称" min-width="200" show-overflow-tooltip>
+        <el-table-column label="商品名称" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">
             <div class="name-cell">
               <span class="pname">{{ row.name }}</span>
@@ -505,7 +511,7 @@ onMounted(() => {
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="品牌 / 系列" width="200">
+        <el-table-column label="品牌 / 系列" width="140">
           <template #default="{ row }">
             <div class="brand-cell">
               <!-- 厂牌 Logo 用固定比例的长方形缩略图：contain 完整显示，不裁切横版 Logo -->
@@ -519,27 +525,35 @@ onMounted(() => {
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="规格（长×宽×高）" width="180">
+        <el-table-column label="规格（长×宽×高）" width="120">
           <template #default="{ row }">{{ row.specLabel || '—' }}</template>
         </el-table-column>
-        <el-table-column label="带盒重量" width="130" align="center">
+        <el-table-column label="建议零售价" width="92" align="right">
+          <template #default="{ row }">
+            <span v-if="row.retailPrice !== null && row.retailPrice !== undefined" class="retail-price">
+              ¥{{ Number(row.retailPrice).toFixed(2) }}
+            </span>
+            <span v-else class="muted">未设置</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="带盒重量" width="82" align="center">
           <template #default="{ row }">
             <el-tooltip content="录入的重量包含外包装盒" placement="top">
               <span class="weight-tag">{{ row.weightWithBox }} <small>g</small></span>
             </el-tooltip>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="80" align="center">
+        <el-table-column label="状态" width="66" align="center">
           <template #default="{ row }">
             <el-tag :type="row.status === 1 ? 'success' : 'info'" size="small">
               {{ row.status === 1 ? '启用' : '停用' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="更新时间" width="170">
+        <el-table-column label="更新时间" width="124">
           <template #default="{ row }">{{ formatTime(row.updateTime) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="190" align="center" fixed="right">
+        <el-table-column label="操作" width="160" align="center" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" :disabled="!canManage" @click="openEdit(row)">
               <el-icon><Edit /></el-icon>编辑
@@ -682,6 +696,21 @@ onMounted(() => {
           <div class="form-tip">⚠️ 这里填写的是<strong>含外包装盒</strong>的重量，不是手办净重，用于物流计费与仓储估算</div>
         </el-form-item>
 
+        <el-form-item label="建议零售价">
+          <div class="retail-block">
+            <span class="unit">¥</span>
+            <el-input-number
+              v-model="form.retailPrice"
+              :min="0"
+              :precision="2"
+              :step="10"
+              :controls="false"
+              style="width: 160px"
+            />
+            <span class="form-tip inline">选填；录单选该商品时带出为单价，成交价低于它需主管审批</span>
+          </div>
+        </el-form-item>
+
         <el-form-item label="商品图片">
           <div class="upload-wrap">
             <el-upload
@@ -791,6 +820,19 @@ onMounted(() => {
   font-size: 15px;
 }
 
+.product-table {
+  width: 100%;
+}
+
+/* 列较多：收紧单元格左右内边距，1440 宽度下完整展示操作列（不横向滚动） */
+.product-table :deep(.el-table__cell .cell) {
+  padding: 0 8px;
+}
+
+.product-table :deep(.el-table__body .el-button + .el-button) {
+  margin-left: 6px;
+}
+
 .img-gallery {
   display: flex;
   align-items: center;
@@ -798,8 +840,9 @@ onMounted(() => {
 }
 
 .thumb {
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
+  box-sizing: border-box;
   border-radius: 4px;
   overflow: hidden;
   border: 1px solid #ebeef5;
@@ -907,6 +950,23 @@ onMounted(() => {
 .muted {
   font-size: 12px;
   color: #909399;
+}
+
+.retail-block {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.form-tip.inline {
+  margin-top: 0;
+}
+
+.retail-price {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: #303133;
 }
 
 .upload-wrap {

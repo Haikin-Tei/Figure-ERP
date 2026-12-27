@@ -73,6 +73,15 @@ export function canMaintainLogisticsOrder(user?: UserInfo | null): boolean {
   return LOGISTICS_ORDER_ROLES.includes(user?.role ?? '')
 }
 
+/**
+ * 能否对「转储中」的转储单点击「完成转储」（真正搬库存并生成台账）。
+ * <p>与后端 {@code TransferService#complete} 同源：物流岗（物流专员 / 物流主管）
+ * 或管理级（管理员 / 总经理）。新建 / 审核 / 作废仍按主管级及以上判断。
+ */
+export function canCompleteTransfer(user?: UserInfo | null): boolean {
+  return isLogisticsRole(user) || isAdminRole(user)
+}
+
 /* ---------------- 销售订单 ---------------- */
 
 /**
@@ -96,14 +105,14 @@ export function canMaintainSalesOrder(user?: UserInfo | null): boolean {
   return isSalesRole(user) || canManageBusiness(user)
 }
 
-/* ---------------- 回收系统（二手商品回收） ---------------- */
+/* ---------------- 回收系统（二手商品回收列表） ---------------- */
 
 /**
  * 能否维护回收单（新增 / 编辑 / 确认收货 / 验货收购或退回 / 取消 / 删除）。
  * <p>与后端 {@code RecycleOrderService#requireWriter} 保持一致：销售岗 + 主管级及以上。
  * 回收单多由销售在微信里和客户谈下来再录单，所以不能只按层级判断 ——
  * 销售专员是执行级（level 1），但录回收单正是他的日常。
- * <p>查询对所有登录用户开放，所以「二手商品回收」菜单不设限制；
+ * <p>查询对所有登录用户开放，所以「二手商品回收列表」菜单不设限制；
  * 只有「新增回收单」菜单项与路由按它拦。
  */
 export function canMaintainRecycle(user?: UserInfo | null): boolean {
@@ -128,6 +137,26 @@ export function canMaintainPrepaidTemplate(user?: UserInfo | null): boolean {
  * 售卡是销售岗的日常；查询（购买记录）对所有登录用户开放。
  */
 export function canMaintainPrepaidOrder(user?: UserInfo | null): boolean {
+  return isSalesRole(user) || canManageBusiness(user)
+}
+
+/* ---------------- 优惠管理（优惠券） ---------------- */
+
+/**
+ * 能否创建并发放 / 作废优惠券（「创建优惠券」菜单与页面）。
+ * <p>与后端 {@code CouponService} 的 requireManager 同源：券面规则与批量发券属于营销规则，
+ * 限主管级及以上；销售专员可以查看券列表并核销，但不能自建券规则。
+ * 查询（优惠券列表）对所有登录用户开放。
+ */
+export function canMaintainCoupon(user?: UserInfo | null): boolean {
+  return canManageBusiness(user)
+}
+
+/**
+ * 能否核销优惠券（列表中「核销」按钮）。
+ * <p>与后端 {@code CouponService#canRedeem} 同源：销售岗（销售专员 / 销售主管）或主管级及以上。
+ */
+export function canRedeemCoupon(user?: UserInfo | null): boolean {
   return isSalesRole(user) || canManageBusiness(user)
 }
 

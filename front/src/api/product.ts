@@ -44,6 +44,8 @@ export interface FigureProduct {
   specLabel?: string
   remark?: string | null
   status: number
+  /** 建议零售价（元），可空；录单选择商品时带出为单价，成交单价低于它需审批 */
+  retailPrice?: number | null
   createTime?: string
   updateTime?: string
 }
@@ -88,6 +90,8 @@ export interface FigureProductSaveParams {
   images: string[]
   status: number
   remark?: string
+  /** 建议零售价（元），可空；用于录单带出单价与低价审批判定 */
+  retailPrice?: number
 }
 
 export const pageProductsApi = (params: FigureProductQueryParams) =>

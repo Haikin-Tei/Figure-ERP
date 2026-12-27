@@ -18,6 +18,33 @@ public final class PrivacyUtil {
     }
 
     /**
+     * 手机号脱敏：保留前 3 位 + 后 4 位，中间固定 4 个星号（如 13800138001 → 138****8001）。
+     * <p>
+     * 录入时允许带空格 / 短横线 / +86 前缀，所以先抽出数字再拼：带国家码（13 位且以 86 开头）
+     * 保留 {@code +86 } 前缀后按 11 位掩码；不足 7 位（很少见）只留首位；没有数字返回 {@code ****}。
+     * 空值返回 {@code null}，前端显示「未留电话」。
+     */
+    public static String maskPhone(String phone) {
+        if (!StringUtils.hasText(phone)) {
+            return null;
+        }
+        String raw = phone.trim();
+        String digits = raw.replaceAll("[^0-9]", "");
+        if (digits.isEmpty()) {
+            return "****";
+        }
+        String prefix = "";
+        if ((raw.startsWith("+86") || digits.startsWith("86")) && digits.length() == 13) {
+            prefix = "+86 ";
+            digits = digits.substring(2);
+        }
+        if (digits.length() < 7) {
+            return prefix + digits.charAt(0) + "****";
+        }
+        return prefix + digits.substring(0, 3) + "****" + digits.substring(digits.length() - 4);
+    }
+
+    /**
      * 身份证号脱敏：保留前 6 位与后 4 位，中间补星号。
      * <p>
      * 18 位 → {@code 110101********1234}；15 位 → {@code 110101*****123}。

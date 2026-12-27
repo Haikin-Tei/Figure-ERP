@@ -7,10 +7,12 @@ import {
   Goods,
   Reading,
   RefreshLeft,
-  CreditCard
+  CreditCard,
+  Ticket
 } from '@element-plus/icons-vue'
 import type { UserInfo } from '@/api/auth'
 import {
+  canMaintainCoupon,
   canMaintainPrepaidOrder,
   canMaintainPrepaidTemplate,
   canMaintainRecycle,
@@ -45,7 +47,7 @@ export const menuData: MenuItem[] = [
     icon: ShoppingBag,
     index: '1',
     children: [
-      { title: '手办列表', index: '/stock/figure' },
+      { title: '手办库存列表', index: '/stock/figure' },
       { title: '出入库记录', index: '/stock/record' },
       { title: '转储', index: '/stock/transfer' },
       {
@@ -97,7 +99,7 @@ export const menuData: MenuItem[] = [
     index: '8',
     children: [
       // 回收单查询对所有登录用户开放（客服也要能从列表里看客户寄的货到没到）
-      { title: '二手商品回收', index: '/recycle/list' },
+      { title: '二手商品回收列表', index: '/recycle/list' },
       // 独立建单页：只有销售岗 + 主管级可见，与后端 requireWriter 同源
       { title: '新增回收单', index: '/recycle/create', when: canMaintainRecycle }
     ]
@@ -116,6 +118,17 @@ export const menuData: MenuItem[] = [
       { title: '客户购买储值卡', index: '/prepaid/order/create', when: canMaintainPrepaidOrder },
       // 售后（消费登记 / 退货回退 / 退卡结算）：与售卡同一写权限口径
       { title: '储值卡售后', index: '/prepaid/aftersale', when: canMaintainPrepaidOrder }
+    ]
+  },
+  {
+    title: '优惠管理',
+    icon: Ticket,
+    index: '10',
+    children: [
+      // 创建优惠券并配置发放对象：券规则 + 批量发券，限主管级及以上（与后端 CouponService 同源）
+      { title: '创建优惠券', index: '/promo/coupon/create', when: canMaintainCoupon },
+      // 优惠券列表：查看历史发券与核销情况；查询全员开放，核销 / 作废按角色在页面内控制
+      { title: '优惠券列表', index: '/promo/coupon/list' }
     ]
   },
   {

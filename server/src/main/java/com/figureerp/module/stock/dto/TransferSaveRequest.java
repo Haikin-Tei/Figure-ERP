@@ -11,10 +11,11 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 /**
- * 新建转储单。
+ * 新建转储申请（v2.38 起走审批流）。
  * <p>
- * 转储一步生效（没有草稿态）：保存时就校验源库位库存并把两端库存改掉，
- * 错了只能作废（作废会把两端反向回滚）。
+ * 保存后落「待审核（W）」，只校验源库位库存并预估成本，不动库存也不写台账；
+ * 主管级及以上审核通过 →「转储中（A）」，物流人员或管理员点击「转储完成」才真正扣减源库位、
+ * 增加目标库位并生成两条台账。审核驳回 →「已驳回（R）」。
  * <p>
  * 源与目标不能是同一个库位（同仓库 + 同货架会被后端拦下），
  * 源 / 目标货架可空，空表示该仓库下「未指定货架」的那一层库存。
@@ -41,7 +42,7 @@ public class TransferSaveRequest {
     @Schema(description = "目标货架 ID，可空；须与目标仓库一致")
     private Long toShelfId;
 
-    @Schema(description = "转储时间，ISO-8601，留空取当前时间", example = "2026-11-10T10:30:00")
+    @Schema(description = "转储时间（申请时间，ISO-8601），留空取当前时间", example = "2026-11-10T10:30:00")
     private LocalDateTime transferTime;
 
     @Schema(description = "经办人，留空取当前登录用户姓名")

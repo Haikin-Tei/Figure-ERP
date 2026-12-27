@@ -6,7 +6,7 @@ import lombok.Data;
 import java.math.BigDecimal;
 
 /**
- * 手办列表顶部的统计卡。
+ * 手办库存列表顶部的统计卡。
  */
 @Data
 @Schema(description = "库存统计")

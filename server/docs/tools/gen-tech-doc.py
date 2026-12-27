@@ -261,10 +261,12 @@ GROUPS = [
     ("物流运输", "物流价格表、价格变更审批单、物流单（发货运输单）及明细。",
      ["logistics_price", "logistics_price_change", "logistics_price_change_item",
       "logistics_order", "logistics_order_item"]),
-    ("销售订单", "全渠道销售订单（拼多多/抖音/小程序等）及其商品明细。",
+    ("销售订单", "全渠道销售订单（拼多多/抖音/小程序等）及其商品明细，含建议零售价与低价单审批。",
      ["sales_order", "sales_order_item"]),
-    ("拍卖与预售订单", "直播间一口价拍卖单（多为二手拍品）与新货预售单（定金 + 尾款，交期不定）。",
+    ("拍卖与预售订单", "直播间一口价拍卖单（展示图片 + 产品状态多选 + 买家电话脱敏）与新货预售单（定金 + 尾款，交期不定，客户电话脱敏）。",
      ["auction_order", "presale_order"]),
+    ("优惠管理", "优惠券规则（满减券 / 折扣券）与已发放到客户的券（发券时快照规则与客户资料，核销 / 作废与统计）。",
+     ["promo_coupon", "promo_coupon_issue"]),
     ("历史遗留", "早期版本留下的表，当前 Java 代码已完全不再读写，仅保留数据。",
      ["area"]),
 ]
@@ -277,7 +279,7 @@ TABLE_DESC = {
     "attendance_record": "一人一天一条考勤，记录上下班时间、工时、异常类型（迟到 / 早退 / 缺卡等）。",
     "leave_apply": "请假申请单。带审批状态、审批人、审批意见；由谁审批取决于申请人的层级。",
     "overtime_apply": "加班申请单。结构与请假单类似，只能本人提交，按层级逐级审批。",
-    "figure_product": "手办商品主档，整个系统的核心主数据。SKU（code）是唯一标识；带盒重量是运费报价的输入，图片是前端列表的展示源。",
+    "figure_product": "手办商品主档，整个系统的核心主数据。SKU（code）是唯一标识；带盒重量是运费报价的输入，图片是前端列表的展示源；建议零售价 retail_price（可空）在录单选择商品时带出作为单价，成交价低于它需主管审批。",
     "acg_work": "ACG 作品档案（动漫 / 游戏 IP）。商品可以挂到作品下，用于「作品目录」筛选和选品分析。",
     "acg_heat_log": "按天记录作品的热度值（搜索指数 / 讨论量等），只服务于「选品分析」的趋势对比，不参与任何交易。",
     "manufacturer": "手办 / 景品厂商目录（GSC、ALTER、寿屋这类）。商品填了厂商后，品牌名会自动取厂商正式名称。",
@@ -287,17 +289,20 @@ TABLE_DESC = {
     "stock": "实时库存表。一行 = 一个商品在某个仓库某个货架上的可用数量，是所有出入库动作的最终落点。",
     "inbound_order": "入库单。一次到货一张单，带供应商、仓库、入库类型、状态；只有确认入库时才真正写 stock。",
     "inbound_item": "入库单明细，一行一个商品，记录数量、进价、落位货架。",
-    "transfer_order": "库内转储单（从 A 仓 A 架挪到 B 仓 B 架），不改变总量、只改分布。",
-    "transfer_item": "转储单明细，一行一个商品及转储数量。",
+    "transfer_order": "库内转储单（从 A 仓 A 架挪到 B 仓 B 架），不改变总量、只改分布；审批流：待审核 W → 转储中 A → 已转储 C（或 W → R 已驳回 / A·C → X 已作废）；新建 / 审核不动库存，完成转储时才搬库存并生成台账。",
+    "transfer_item": "转储单明细，一行一个商品及转储数量；成本在待审核 / 转储中为预估，完成转储时按源库位实际均价重算。",
     "logistics_price": "物流价格表。一行 = 某物流商某线路的首重价格 + 续重单价，报价接口按商品带盒重量比价。",
     "logistics_price_change": "物流价格的变更单。价格不允许直接改，必须走「提交变更单 → 审批 → 生效」，留完整审计链。",
     "logistics_price_change_item": "变更单明细，一行一个价格项，把「改前值 / 改后值」成对存下来。",
-    "logistics_order": "物流单 / 发货运输单，一张单对应一次实际发货，带运单号、承运商、状态流转。",
-    "logistics_order_item": "物流单明细，一行一个商品及件数。",
-    "sales_order": "销售订单主档，覆盖所有销售渠道（拼多多、抖音直播、小程序、淘宝、京东、小红书、微信、线下、其它）。金额字段全部由后端按明细重算，不接受前端传入。",
-    "sales_order_item": "销售订单明细，一行一个商品。保存时把商品名称 / SKU 快照下来，商品之后改名也不影响历史单据。",
-    "auction_order": "拍卖订单：直播间一口价拍出的拍品，拍品多为二手（记成色 OPENED / DISPLAYED 等），也可全新；一件一单不设明细，只记交易、不扣库存；状态与销售订单同一状态机。",
-    "presale_order": "预售订单：新货预告预售，先收定金、货到后收尾款；交期不定、不设时效，表里没有到期 / 失效字段，也没有自动取消逻辑。金额 = 预售价 × 件数，尾款 = 总额 − 定金。",
+    "logistics_order": "物流单 / 发货运输单，一张单对应一次实际发货，带运单号、承运商、状态流转；v2.39 新增 source_type / source_id / source_no 记录来源单据（S 销售订单 / T 转储预留 / 空或 M 手工单），物流单列表改为混合任务列表：销售待发货行点「发货物流」自动生成运输中物流单，退货待接收行点「确认接收」把回收单推进到待验货。",
+    "logistics_order_item": "物流单明细，一行一个商品及件数；product_id 自 v2.39 起可空（销售单快照明细可能来自未建档散货，重量按 0）。",
+    "sales_order": "销售订单主档，覆盖所有销售渠道（拼多多、抖音直播、小程序、淘宝、京东、小红书、微信、线下、其它）。金额字段全部由后端按明细重算，不接受前端传入；客户电话列表接口不下发明文（仅返回掩码 customerPhoneMasked），完整号码只在详情接口返回。状态除 P 待发货 / S 已发货 / D 已完成 / X 已取消外，新增 W 待审批 / R 已驳回：任一行成交价低于商品建议零售价即进入 W，主管审批通过才变 P，驳回则 R；审批人 / 时间 / 意见（approve_*）与备注留痕一并落库。",
+    "sales_order_item": "销售订单明细，一行一个商品。保存时把商品名称 / SKU / 成交单价与建议零售价（retail_price，按商品档案回查，不信任前端）快照下来，商品之后改名改价也不影响历史单据。",
+    "auction_order": "拍卖订单：直播间一口价拍出的拍品，一件一单不设明细，只记交易、不扣库存；可附一张展示图片 image_url；产品状态 product_status 为多选逗号串（MISB 全新未拆 / OPENED 已拆未摆 / DISPLAYED 已摆无盒 / DAMAGED 有损缺件，二手与全新均可选、可空）；二手 / 全新分类存 second_hand；买家电话列表接口打码 customer_phone_masked 口径，完整号码仅详情返回；状态与销售订单同一状态机。",
+    "presale_order": "预售订单：新货预告预售，先收定金、货到后收尾款；交期不定、不设时效，表里没有到期 / 失效字段，也没有自动取消逻辑。金额 = 预售价 × 件数，尾款 = 总额 − 定金。客户电话明文落库，列表接口只给掩码、详情返回完整号码。",
+    "recycle_order": "二手商品回收单：客户寄回闲置手办、工作室验货后收购打款或退回；可附展示图片 image_url，列表接口客户电话打码 customerPhoneMasked、完整号码仅详情返回。",
+    "promo_coupon": "优惠券规则（券模板）：一次创建活动写一条，含券类型（满减券 / 折扣券）、门槛与减免金额或折扣率与最高优惠封顶、有效期（固定起止时间 / 发放后 N 天有效）、创建人与累计发放张数。发出去的券另存 promo_coupon_issue 并快照规则，之后改这里不影响已发出的券。",
+    "promo_coupon_issue": "已发放到客户的券，每人每张一行、券码唯一（CP + yyyyMMdd + 至少 6 位流水）。规则与客户资料（姓名 / 电话）全部快照；status 只存 U 未使用 / D 已核销 / V 已作废，「已过期 E」由 status='U' 且 valid_end < NOW() 实时推导（无定时任务）；核销记录订单号 / 订单金额 / 后端计算的优惠金额，作废记录作废人 / 时间 / 原因。",
     "area": "区域档案，早期版本的仓库分区概念。当前 Java 代码里已无任何引用，也不在 schema.sql 中，属于历史遗留。",
 }
 
@@ -332,6 +337,8 @@ FK = {
     "presale_order.product_id": "figure_product",
     "presale_order.warehouse_id": "warehouse",
     "presale_order.customer_id": "key_customer",
+    "promo_coupon_issue.coupon_id": "promo_coupon",
+    "promo_coupon_issue.customer_id": "key_customer",
     "shelf.area_id": "area（遗留）",
     "shelf.warehouse_id": "warehouse",
     "stock.area_id": "area（遗留）",
@@ -510,20 +517,22 @@ API_MODULE_GROUPS = [
      ["物流"]),
     ("商品与目录", "手办商品档案、ACG 作品、厂商、供应商、大客户", "`figure_product` `acg_work` `manufacturer` `supplier` `key_customer`",
      ["商品", "ACG", "厂商", "供应商", "大客户"]),
-    ("仓储与库存", "仓库、货架、手办列表、出入库记录、转储", "`warehouse` `shelf` `stock` `inbound_order` `transfer_order`",
+    ("仓储与库存", "仓库、货架、手办库存列表、出入库记录、转储", "`warehouse` `shelf` `stock` `inbound_order` `transfer_order`",
      ["仓库", "货架", "出入库", "库存", "转储"]),
     ("办公", "个人消息、待办 / 今日工作计划", "`sys_message` `work_todo`",
      ["消息", "待办"]),
-    ("销售订单", "全渠道销售订单录入、状态流转、统计", "`sales_order` `sales_order_item`",
+    ("销售订单", "全渠道销售订单录入、改价、低价审批、状态流转、统计", "`sales_order` `sales_order_item`",
      ["订单"]),
-    ("回收系统", "二手商品回收单：建单、确认收货、验货收购 / 退回", "`recycle_order`",
+    ("回收系统", "二手商品回收列表：建单、确认收货、验货收购 / 退回（含展示图片、电话打码）", "`recycle_order`",
      ["回收"]),
     ("储值卡充值", "储值卡模板、售卡订单、消费 / 退货回退 / 退卡售后与流水", "`prepaid_card_template` `prepaid_card_order` `prepaid_card_flow`",
      ["储值卡充值"]),
-    ("拍卖与预售", "直播一口价拍卖单、新货预售单（定金 + 尾款，交期不定）", "`auction_order` `presale_order`",
+    ("拍卖与预售", "直播一口价拍卖单（展示图片 / 产品状态多选 / 电话打码）、新货预售单（定金 + 尾款，交期不定 / 电话打码）", "`auction_order` `presale_order`",
      ["拍卖订单", "预售订单"]),
     ("数据概览", "经营看板实时聚合（在库、入库、待发货、销售额、趋势与分布）", "跨表聚合（无独立表）",
      ["数据概览"]),
+    ("优惠管理", "优惠券规则与发放、按客户或客群发券、核销 / 作废、发放与核销统计", "`promo_coupon` `promo_coupon_issue`",
+     ["优惠券"]),
 ]
 
 
@@ -745,9 +754,9 @@ __MODULES__
   <h3 id="ov-dataflow">1.3 四条主数据流</h3>
   <p><b>① 进货线：</b>供应商 → <code>inbound_order</code>（入库单）→ 确认入库 → 写 <code>stock</code>（库存增加），落位到 <code>shelf</code> 货架。</p>
   <p><b>② 报价线：</b><code>figure_product</code>（带盒重量）× <code>logistics_price</code>（首重 + 续重）→ 运费报价接口算出各物流商的价格对比；改价必须先走 <code>logistics_price_change</code> 变更单审批。</p>
-  <p><b>③ 销售订单线：</b><code>sales_order</code> + <code>sales_order_item</code>（常规销售订单）与 <code>auction_order</code>（拍卖）、<code>presale_order</code>（预售）各自状态流转，可关联大客户 <code>key_customer</code> 与发货仓库 <code>warehouse</code>。
+  <p><b>③ 销售订单线：</b><code>sales_order</code> + <code>sales_order_item</code>（常规销售订单）与 <code>auction_order</code>（拍卖）、<code>presale_order</code>（预售）各自状态流转，可关联大客户 <code>key_customer</code> 与发货仓库 <code>warehouse</code>。商品可设建议零售价，录单自动带出单价、允许改价；任一行成交价低于建议零售价时订单进入 <code>W</code> 待审批，主管审批通过才变 <code>P</code> 待发货、驳回则 <code>R</code> 已驳回。
   <span class="badge warn">注意：当前订单发货不会自动生成物流单、也不会自动扣减库存（联动待接入）</span></p>
-  <p><b>④ 客户与资金线：</b><code>key_customer</code>（大客户）→ <code>recycle_order</code>（二手回收收购）／<code>prepaid_card_template</code> → <code>prepaid_card_order</code> → <code>prepaid_card_flow</code>（售卡、消费、退货回退、退卡流水）；<code>dashboard</code> 跨表实时聚合上述数据供经营看板。</p>
+  <p><b>④ 客户与资金线：</b><code>key_customer</code>（大客户）→ <code>recycle_order</code>（二手回收收购）／<code>prepaid_card_template</code> → <code>prepaid_card_order</code> → <code>prepaid_card_flow</code>（售卡、消费、退货回退、退卡流水）／<code>promo_coupon</code> → <code>promo_coupon_issue</code>（优惠券发券、核销、作废）；<code>dashboard</code> 跨表实时聚合上述数据供经营看板。</p>
 
   <h2 id="db">二、数据库设计</h2>
   <h3 id="db-summary">2.1 全库总览</h3>
@@ -951,18 +960,19 @@ def main():
         ("5", "认证接口", "登录、当前登录用户、退出登录。"),
         ("6", "员工管理接口", "员工账号、考勤、请假、加班、员工信息变更单。"),
         ("7", "物流管理接口", "物流价格、价格变更审批、运费报价、物流单。"),
-        ("8", "商品（手办）管理接口", "手办商品档案的增删改查、图片上传、启用停用。"),
-        ("9", "库存管理接口", "仓库、货架、手办列表、出入库记录、转储、库存。"),
+        ("8", "商品（手办）管理接口", "手办商品档案的增删改查、图片上传、启用停用、建议零售价维护。"),
+        ("9", "库存管理接口", "仓库、货架、手办库存列表、出入库记录、转储、库存。"),
         ("10", "目录维护接口", "作品目录、厂商目录、供应商目录、大客户目录、选品分析。"),
         ("11", "个人消息接口", "站内消息列表与已读处理。"),
         ("12", "个人待办接口", "待办与今日工作计划。"),
         ("13", "枚举与常量", "所有状态码、渠道码、角色码的取值对照表。"),
-        ("14", "销售订单接口", "全渠道销售订单的增删改查、状态流转、统计。"),
-        ("15", "回收系统接口", "二手商品回收单的建单、状态流转与统计。"),
+        ("14", "销售订单接口", "全渠道销售订单的增删改查、改价、状态流转、统计与低价单审批（W 待审批 / R 已驳回；客户电话列表打码 / 详情返回完整号码）。"),
+        ("15", "回收系统接口", "二手商品回收列表的建单、状态流转与统计（展示图片、客户电话列表打码 / 详情返回完整号码）。"),
         ("16", "储值卡充值接口", "储值卡模板、售卡订单（购买记录、一次延期、作废、售后：消费 / 退货回退 / 退卡）。"),
         ("17", "数据概览接口", "经营数据看板：核心指标 / 运营速览 / 出入库趋势 / 库存分布 / 最新入库与订单。"),
-        ("18", "拍卖订单接口", "直播间一口价拍卖单的建单、编辑、状态流转、统计与成色字典。"),
-        ("19", "预售订单接口", "新货预售单的建单、编辑、定金 / 到货 / 尾款流转与统计。"),
+        ("18", "拍卖订单接口", "直播间一口价拍卖单的建单、编辑、状态流转、统计与字典（展示图片、产品状态多选、买家电话列表打码 / 详情返回完整号码）。"),
+        ("19", "预售订单接口", "新货预售单的建单、编辑、定金 / 到货 / 尾款流转与统计（客户电话列表打码 / 详情返回完整号码）。"),
+        ("20", "优惠券接口", "优惠管理：满减券 / 折扣券的创建与按客户或客群发放、发放与核销记录、核销（后端按规则计算优惠并封顶）、作废、统计与预设客群。"),
     ]
 
     detail_parts, detail_toc, anchors = [], [], {}
@@ -980,7 +990,7 @@ def main():
         detail_parts.append(body_html)
         detail_toc.append({"level": 2, "text": "5.%d %s" % (i, title), "id": sid})
 
-    appendix_html = md_to_html(sections["20"])
+    appendix_html = md_to_html(sections["21"])
 
     toc = [
         {"level": 2, "text": "一、项目概览", "id": "overview"},

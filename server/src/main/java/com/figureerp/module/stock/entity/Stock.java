@@ -9,7 +9,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
- * 库存（库存管理 → 手办列表 页面展示的数据）。
+ * 库存（库存管理 → 手办库存列表 页面展示的数据）。
  * <p>
  * 一行 = 某一款手办在某个库位（仓库 / 货架）上的在库数量。
  * 页面按手办汇总展示，展开看库位明细。

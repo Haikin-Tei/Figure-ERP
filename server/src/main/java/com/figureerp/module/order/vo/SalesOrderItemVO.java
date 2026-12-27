@@ -29,6 +29,12 @@ public class SalesOrderItemVO {
     @Schema(description = "成交单价（元）")
     private BigDecimal unitPrice;
 
+    @Schema(description = "下单时商品建议零售价快照（元）；未关联商品或商品未设零售价为空")
+    private BigDecimal retailPrice;
+
+    @Schema(description = "是否低于建议零售价：retailPrice 有值且 unitPrice < retailPrice")
+    private Boolean belowRetail;
+
     @Schema(description = "件数")
     private Integer quantity;
 

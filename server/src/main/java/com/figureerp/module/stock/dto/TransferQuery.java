@@ -37,7 +37,7 @@ public class TransferQuery {
     @Schema(description = "目标仓库 ID")
     private Long toWarehouseId;
 
-    @Schema(description = "状态：C 已转储 / X 已作废")
+    @Schema(description = "状态：W 待审核 / A 转储中 / C 已转储 / R 已驳回 / X 已作废")
     private String status;
 
     @Schema(description = "转储时间起（含当天）", example = "2026-11-01")

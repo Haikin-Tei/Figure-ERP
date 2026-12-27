@@ -58,6 +58,13 @@ public final class TransferConverter {
         vo.setTransferTime(o.getTransferTime());
         vo.setOperator(o.getOperator());
         vo.setRemark(o.getRemark());
+        vo.setApproveUserId(o.getApproveUserId());
+        vo.setApproveUserName(o.getApproveUserName());
+        vo.setApproveTime(o.getApproveTime());
+        vo.setApproveRemark(o.getApproveRemark());
+        vo.setCompleteUserId(o.getCompleteUserId());
+        vo.setCompleteUserName(o.getCompleteUserName());
+        vo.setCompleteTime(o.getCompleteTime());
         vo.setCreateTime(o.getCreateTime());
         vo.setUpdateTime(o.getUpdateTime());
 

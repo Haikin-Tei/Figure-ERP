@@ -111,7 +111,8 @@ public class PresaleOrderService {
         w.orderByDesc(PresaleOrder::getPresaleTime).orderByDesc(PresaleOrder::getId);
 
         Page<PresaleOrder> page = presaleOrderMapper.selectPage(new Page<>(q.getPage(), q.getSize()), w);
-        PageResult<PresaleOrderVO> result = PageResult.of(page, o -> PresaleOrderConverter.toVO(o, canWrite));
+        // 列表脱敏：customerPhone 不下发（恒为 null），只给 customerPhoneMasked
+        PageResult<PresaleOrderVO> result = PageResult.of(page, o -> PresaleOrderConverter.toVO(o, canWrite, false));
         annotateWarehouses(result.records());
         return result;
     }
@@ -145,7 +146,8 @@ public class PresaleOrderService {
     /** 预售订单详情 */
     public PresaleOrderVO detail(Long id) {
         SysUser me = currentUserService.require();
-        PresaleOrderVO vo = PresaleOrderConverter.toVO(getExisting(id), canWrite(me));
+        // 详情返回完整买家电话，供列表操作栏「眼睛」按需查看与编辑页回填
+        PresaleOrderVO vo = PresaleOrderConverter.toVO(getExisting(id), canWrite(me), true);
         annotateWarehouses(List.of(vo));
         return vo;
     }

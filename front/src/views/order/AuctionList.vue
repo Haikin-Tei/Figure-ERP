@@ -14,7 +14,8 @@
         </div>
       </div>
       <p class="page-desc">
-        记录直播间里一口价拍出的拍品订单：拍品可以是二手（记成色）或全新，一件一单，只记交易、不扣库存。
+        记录直播间里一口价拍出的拍品订单：可上传展示图片，区分二手 / 全新，产品状态支持多选（全新未拆 / 已拆未摆 / 已摆无盒 / 有损缺件）；
+        一件一单，只记交易、不扣库存。买家手机号默认打码，点眼睛可查看完整号码。
         状态流转「待发货 → 已发货 → 已完成」，待发货 / 已发货可取消；只有「待发货」可编辑，已履约的订单请保留对账。
       </p>
 
@@ -73,7 +74,7 @@
 
       <!-- 表格 -->
       <el-table v-loading="loading" :data="list" stripe border row-key="id" class="auction-table">
-        <el-table-column label="拍卖单号 / 成交时间" min-width="196">
+        <el-table-column label="拍卖单号 / 成交时间" min-width="160">
           <template #default="{ row }">
             <div class="name-cell">
               <span class="w-name">{{ row.auctionNo }}</span>
@@ -85,24 +86,49 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="拍品" min-width="236">
+        <el-table-column label="展示图片" width="80" align="center">
+          <template #default="{ row }">
+            <el-image
+              v-if="row.imageUrl"
+              :src="row.imageUrl"
+              :preview-src-list="[row.imageUrl]"
+              preview-teleported
+              fit="cover"
+              class="thumb"
+            />
+            <span v-else class="no-thumb">无图</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="拍品" min-width="114">
           <template #default="{ row }">
             <div class="name-cell">
               <span class="ellipsis" :title="row.productName">{{ row.productName }}</span>
-              <span class="tag-line">
-                <el-tag size="small" :type="row.secondHand ? 'warning' : 'success'" effect="light">
-                  {{ row.secondHandText || (row.secondHand ? '二手' : '全新') }}
-                </el-tag>
-                <el-tag v-if="row.itemConditionText" size="small" type="info" effect="plain">
-                  {{ row.itemConditionText }}
-                </el-tag>
-                <span v-if="row.productCode" class="muted">{{ row.productCode }}</span>
-              </span>
+              <span v-if="row.productCode" class="muted">{{ row.productCode }}</span>
             </div>
           </template>
         </el-table-column>
 
-        <el-table-column label="成交金额" width="152" align="right">
+        <el-table-column label="产品状态" min-width="112">
+          <template #default="{ row }">
+            <div class="status-tags">
+              <el-tag size="small" :type="row.secondHand ? 'warning' : 'success'" effect="light">
+                {{ row.secondHandText || (row.secondHand ? '二手' : '全新') }}
+              </el-tag>
+              <el-tag
+                v-for="(text, idx) in row.productStatusTexts || []"
+                :key="`${row.id}-${idx}`"
+                size="small"
+                type="info"
+                effect="plain"
+              >
+                {{ text }}
+              </el-tag>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="成交金额" width="114" align="right">
           <template #default="{ row }">
             <div class="name-cell amount-cell">
               <span class="amount">{{ money(row.totalAmount) }}</span>
@@ -111,30 +137,60 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="买家" min-width="156">
+        <el-table-column label="买家" min-width="122">
           <template #default="{ row }">
             <div class="name-cell">
               <span class="customer-line">
                 <span>{{ row.customerName || '—' }}</span>
                 <el-tag v-if="row.customerId" size="small" type="primary" effect="plain">大客户</el-tag>
               </span>
-              <span class="muted">{{ row.customerPhone || '未留电话' }}</span>
+              <span v-if="row.customerPhoneMasked" class="phone-line">
+                <span class="muted phone-text">{{ revealedPhones[row.id] || row.customerPhoneMasked }}</span>
+              </span>
+              <span v-else class="muted">未留电话</span>
             </div>
           </template>
         </el-table-column>
 
-        <el-table-column label="状态" width="96" align="center">
+        <el-table-column label="状态" width="74" align="center">
           <template #default="{ row }">
             <el-tag :type="statusTagType(row.status)" effect="light" size="small">{{ row.statusText }}</el-tag>
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="152" align="center" fixed="right">
+        <el-table-column label="操作" width="176" align="center" fixed="right">
           <template #default="{ row }">
             <div class="op-bar">
+              <el-tooltip
+                :content="
+                  !row.customerPhoneMasked
+                    ? '该买家未留电话'
+                    : revealedPhones[row.id]
+                      ? '隐藏完整手机号'
+                      : '查看完整手机号'
+                "
+                placement="top"
+                :show-after="200"
+              >
+                <el-button
+                  class="op-icon phone-eye"
+                  :class="{ active: !!revealedPhones[row.id] }"
+                  circle
+                  text
+                  :loading="phoneLoadingId === row.id"
+                  :disabled="!row.customerPhoneMasked"
+                  :aria-label="revealedPhones[row.id] ? '隐藏手机号' : '查看手机号'"
+                  @click="togglePhone(row)"
+                >
+                  <el-icon>
+                    <Hide v-if="revealedPhones[row.id]" />
+                    <View v-else />
+                  </el-icon>
+                </el-button>
+              </el-tooltip>
               <el-tooltip content="查看详情" placement="top" :show-after="200">
                 <el-button class="op-icon" circle text aria-label="查看详情" @click="openDetail(row)">
-                  <el-icon><View /></el-icon>
+                  <el-icon><Document /></el-icon>
                 </el-button>
               </el-tooltip>
               <template v-if="canWrite">
@@ -218,15 +274,37 @@
         </div>
 
         <el-descriptions :column="2" border size="small" class="detail-desc">
+          <el-descriptions-item label="展示图片" :span="2">
+            <el-image
+              v-if="detail.imageUrl"
+              :src="detail.imageUrl"
+              :preview-src-list="[detail.imageUrl]"
+              preview-teleported
+              fit="cover"
+              class="detail-img"
+            />
+            <span v-else class="muted">未上传展示图片</span>
+          </el-descriptions-item>
           <el-descriptions-item label="拍品" :span="2">{{ detail.productName }}</el-descriptions-item>
           <el-descriptions-item label="SKU">{{ detail.productCode || '—' }}</el-descriptions-item>
           <el-descriptions-item label="拍品类型">
             <el-tag size="small" :type="detail.secondHand ? 'warning' : 'success'" effect="light">
               {{ detail.secondHandText || (detail.secondHand ? '二手' : '全新') }}
             </el-tag>
-            <el-tag v-if="detail.itemConditionText" size="small" type="info" effect="plain" class="ml-6">
-              {{ detail.itemConditionText }}
-            </el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="产品状态" :span="2">
+            <div v-if="(detail.productStatusTexts || []).length" class="status-tags">
+              <el-tag
+                v-for="(text, idx) in detail.productStatusTexts"
+                :key="idx"
+                size="small"
+                type="info"
+                effect="plain"
+              >
+                {{ text }}
+              </el-tag>
+            </div>
+            <span v-else class="muted">未标注</span>
           </el-descriptions-item>
           <el-descriptions-item label="一口价">{{ money(detail.price) }}</el-descriptions-item>
           <el-descriptions-item label="件数">{{ detail.quantity }} 件</el-descriptions-item>
@@ -264,7 +342,9 @@ import {
   CircleCheck,
   CircleClose,
   Delete,
+  Document,
   EditPen,
+  Hide,
   MoreFilled,
   Plus,
   Refresh,
@@ -337,6 +417,8 @@ async function fetchList() {
     const data = await pageAuctionOrdersApi(params)
     list.value = data.records
     total.value = data.total
+    // 重新拉列表后恢复打码：已展开的完整手机号不保留，避免旁人看到
+    revealedPhones.value = {}
   } catch {
     list.value = []
     total.value = 0
@@ -458,6 +540,36 @@ async function handleDelete(row: AuctionOrder) {
     await refreshAll()
   } catch {
     /* 拦截器已提示 */
+  }
+}
+
+/* ==================== 买家手机号：点操作栏眼睛查看 / 隐藏 ==================== */
+
+/** 已展开完整手机号的记录：id → 完整号码（列表接口不下发明文，需要时调详情接口取） */
+const revealedPhones = ref<Record<number, string>>({})
+const phoneLoadingId = ref<number | null>(null)
+
+async function togglePhone(row: AuctionOrder) {
+  if (revealedPhones.value[row.id]) {
+    const next = { ...revealedPhones.value }
+    delete next[row.id]
+    revealedPhones.value = next
+    return
+  }
+  if (!row.customerPhoneMasked) return
+  phoneLoadingId.value = row.id
+  try {
+    const detail = await getAuctionOrderApi(row.id)
+    const full = detail.customerPhone
+    if (full) {
+      revealedPhones.value = { ...revealedPhones.value, [row.id]: full }
+    } else {
+      ElMessage.info('该买家未留电话')
+    }
+  } catch {
+    /* 错误提示由请求拦截器统一弹出 */
+  } finally {
+    phoneLoadingId.value = null
   }
 }
 
@@ -616,6 +728,11 @@ onMounted(() => {
   width: 100%;
 }
 
+/* 列较多：收紧单元格左右内边距，1280 宽度下也能完整展示状态列 */
+.auction-table :deep(.el-table__cell .cell) {
+  padding: 0 8px;
+}
+
 /* 操作栏：统一正方形图标按钮，行高一致不忽高忽低 */
 .op-bar {
   display: inline-flex;
@@ -657,6 +774,16 @@ onMounted(() => {
   color: #67c23a;
 }
 
+/* 手机号已展开（眼睛处于「隐藏」态）时用主色高亮，和普通操作区分 */
+.op-bar .op-icon.phone-eye.active.el-button.is-text {
+  color: #409eff;
+  background: #ecf5ff;
+}
+
+.op-bar .op-icon.phone-eye.is-disabled.el-button.is-text {
+  color: #c0c4cc;
+}
+
 /* el-dropdown 默认 inline-flex + vertical-align:top 会把「更多」顶高，这里和相邻按钮同一基线 */
 .op-bar :deep(.el-dropdown) {
   display: inline-flex;
@@ -685,6 +812,55 @@ onMounted(() => {
 
 .tag-line .el-tag {
   flex: 0 0 auto;
+}
+
+/* 展示图片缩略图 / 无图占位 */
+.thumb {
+  display: block;
+  width: 48px;
+  height: 48px;
+  margin: 0 auto;
+  border-radius: 6px;
+  border: 1px solid #f0f2f5;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.no-thumb {
+  display: inline-block;
+  width: 48px;
+  height: 48px;
+  line-height: 46px;
+  border-radius: 6px;
+  border: 1px dashed #e4e7ed;
+  font-size: 11px;
+  color: #c0c4cc;
+  text-align: center;
+}
+
+/* 产品状态列：二手/全新 + 多选状态标签，可换行不挤压 */
+.status-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  line-height: 1.4;
+}
+
+.status-tags .el-tag {
+  flex: 0 0 auto;
+}
+
+/* 买家手机号（默认打码，查看后显示完整号码） */
+.phone-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.phone-text {
+  font-variant-numeric: tabular-nums;
 }
 
 /* 客户名 + 「大客户」标签同一行，标签不换行、不挤压名字 */
@@ -760,6 +936,15 @@ onMounted(() => {
 
 .detail-desc {
   margin-bottom: 18px;
+}
+
+.detail-img {
+  width: 96px;
+  height: 96px;
+  border-radius: 6px;
+  border: 1px solid #f0f2f5;
+  overflow: hidden;
+  cursor: pointer;
 }
 
 .detail-section-title {

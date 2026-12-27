@@ -39,6 +39,7 @@ public final class FigureProductConverter {
         vo.setSpecLabel(specLabel(p.getLengthCm(), p.getWidthCm(), p.getHeightCm(), p.getWeightWithBox()));
         vo.setRemark(p.getRemark());
         vo.setStatus(p.getStatus());
+        vo.setRetailPrice(p.getRetailPrice());
         vo.setCreateTime(p.getCreateTime());
         vo.setUpdateTime(p.getUpdateTime());
         return vo;

@@ -181,9 +181,9 @@ async function loginApi(username, password) {
 
     /* ---------- 4. 常用入口 ---------- */
     console.log('\n[4] 常用入口')
-    await page.locator('.quick-item', { hasText: '手办列表' }).click()
+    await page.locator('.quick-item', { hasText: '手办库存列表' }).click()
     await page.waitForTimeout(900)
-    check(new URL(page.url()).pathname === '/stock/figure', '点「手办列表」进入手办列表页')
+    check(new URL(page.url()).pathname === '/stock/figure', '点「手办库存列表」进入手办库存列表页')
 
     /* ---------- 5. 管理员可访问数据概览 ---------- */
     console.log('\n[5] 管理员仍可查看数据概览')

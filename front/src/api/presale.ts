@@ -26,7 +26,10 @@ export interface PresaleOrder {
   arrivalNote?: string | null
   customerId?: number | null
   customerName: string
+  /** 完整手机号：仅详情接口返回（列表接口不下发，恒为 null / 缺省）；供列表眼睛与编辑页回填 */
   customerPhone?: string | null
+  /** 列表展示用的打码手机号（保留前 3 后 4，如 138****8001） */
+  customerPhoneMasked?: string | null
   warehouseId?: number | null
   warehouseName?: string | null
   warehouseAddress?: string | null

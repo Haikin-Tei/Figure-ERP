@@ -12,8 +12,9 @@ import java.time.LocalDateTime;
  * 拍卖订单（订单管理 → 拍卖订单 / 新增拍卖订单）。
  * <p>
  * 一条记录 = 一件拍品在直播间按「一口价」成交的订单（不设竞价过程，成交价即 price）。
- * 拍品多为二手闲置手办：{@code secondHand = 1} 时用 {@code itemCondition} 记成色；
- * 全新拍品 {@code secondHand = 0}、成色为空。
+ * 拍品多为二手闲置手办：{@code secondHand} 区分二手 / 全新（分类与筛选）；
+ * 产品状态 {@code productStatus} 为多选（逗号分隔的编码，二手 / 全新均可选、可空）；
+ * 展示图片 {@code imageUrl} 记录拍品图片，方便列表辨认是哪一件。
  * <p>
  * 与销售订单同一口径：只记交易事实、<b>不扣库存</b>；金额由后端重算
  * （{@code totalAmount = price × quantity}），状态沿用销售订单状态机
@@ -26,6 +27,9 @@ public class AuctionOrder extends BaseEntity {
 
     /** 拍卖单号：手填或自动生成 AU + yyyyMMdd + 4 位 */
     private String auctionNo;
+
+    /** 拍品展示图片 URL（单张；/uploads/... 或外链），可空 */
+    private String imageUrl;
 
     /** 直播场次 / 直播间名称 */
     private String auctionSession;
@@ -45,8 +49,8 @@ public class AuctionOrder extends BaseEntity {
     /** 是否二手：true 二手（闲置）/ false 全新 */
     private Boolean secondHand;
 
-    /** 成色（二手时）：MISB / OPENED / DISPLAYED / DAMAGED */
-    private String itemCondition;
+    /** 产品状态（多选，逗号分隔）：MISB / OPENED / DISPLAYED / DAMAGED */
+    private String productStatus;
 
     /** 一口价（成交单价，元） */
     private BigDecimal price;

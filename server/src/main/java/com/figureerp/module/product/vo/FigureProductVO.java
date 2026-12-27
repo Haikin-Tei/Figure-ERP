@@ -76,6 +76,9 @@ public class FigureProductVO {
     @Schema(description = "状态：1 启用，0 停用")
     private Integer status;
 
+    @Schema(description = "建议零售价（元），可空；录单选择该商品时带出为单价，成交单价低于它需审批")
+    private BigDecimal retailPrice;
+
     @Schema(description = "创建时间")
     private LocalDateTime createTime;
 

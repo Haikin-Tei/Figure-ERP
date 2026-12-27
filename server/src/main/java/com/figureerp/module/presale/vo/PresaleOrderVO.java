@@ -11,6 +11,10 @@ import java.time.LocalDateTime;
  * <p>
  * 状态文案、金额（总额 / 定金 / 尾款）与操作开关（canEdit / canCancel / canDelete /
  * nextStatus / nextStatusText）都由后端算好，前端照着渲染按钮，不重复写状态机。
+ * <p>
+ * 客户电话脱敏：列表接口（PRS-01）不下发明文，{@code customerPhone} 恒为 {@code null}、
+ * 只给 {@code customerPhoneMasked}（如 {@code 138****8001}）；详情接口（PRS-04）返回完整号码，
+ * 供列表「眼睛」按需查看与编辑页回填。
  */
 @Data
 @Schema(description = "预售订单信息")
@@ -57,8 +61,11 @@ public class PresaleOrderVO {
     @Schema(description = "客户姓名 / 昵称")
     private String customerName;
 
-    @Schema(description = "客户电话")
+    @Schema(description = "完整客户电话：仅 PRS-04 详情返回；PRS-01 列表不下发，恒为 null", example = "13800138001")
     private String customerPhone;
+
+    @Schema(description = "客户电话掩码（保留前 3 后 4，如 138****8001；列表用于展示，点眼睛调详情看完整号码）", example = "138****8001")
+    private String customerPhoneMasked;
 
     @Schema(description = "发货仓库 id")
     private Long warehouseId;

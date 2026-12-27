@@ -4,10 +4,12 @@
  * 覆盖：
  *  1. 菜单与路由：订单管理下新增 拍卖订单 / 新增拍卖订单 / 预售订单 / 新增预售订单；
  *     新增页独立路由，只读角色直连被守卫送回对应列表。
- *  2. 拍卖订单：列表 KPI 与 summary 接口一致；新增页（二手 + 成色、大客户带出、地址、金额预览）保存；
- *     列表金额 = 一口价 × 件数；编辑改价重算；发货 / 完成状态流转；取消 + 删除；详情抽屉。
- *  3. 预售订单：列表 KPI / 资金概览与 summary 接口一致；新增页定金校验（定金 ≥ 总额被拦截）、
- *     总额 / 定金 / 尾款实时预览、保存；编辑改定金重算尾款；确认收定金 / 到货 / 收尾款流转；取消（填原因）+ 删除。
+ *  2. 拍卖订单：列表 KPI 与 summary 接口一致；列表「展示图片」列（缩略图）、独立「产品状态」列（二手/全新 + 多选状态标签）、
+ *     买家手机号打码 + 点眼睛调详情查看 / 隐藏；新增页上传展示图、产品状态多选、大客户带出、地址、金额预览保存；
+ *     列表金额 = 一口价 × 件数；编辑回填多选状态与图片、改价重算；发货 / 完成状态流转；取消 + 删除；详情抽屉。
+ *  3. 预售订单：列表 KPI / 资金概览与 summary 接口一致；客户手机号列表默认打码、点操作栏眼睛调详情显示完整号码
+ *     （再点恢复，列表接口不下发明文只给掩码）；新增页定金校验（定金 ≥ 总额被拦截）、
+ *     总额 / 定金 / 尾款实时预览、保存；编辑改定金重算尾款、回填完整电话；确认收定金 / 到货 / 收尾款流转；取消（填原因）+ 删除。
  *  4. 权限：销售专员可写；财务专员接口 403、菜单无录单入口、列表只读、直连新增页被送回列表；
  *     未登录 401。
  *  5. 页面无运行时报错；1280 宽度下列表页无横向溢出。
@@ -18,11 +20,15 @@
  */
 const { chromium } = require('playwright-core')
 const { execSync } = require('child_process')
+const fs = require('fs')
 
 const BASE = 'http://localhost:5173'
 const API = 'http://localhost:8080'
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 const STAMP = String(Date.now()).slice(-8)
+const E2E_IMAGE = `/tmp/auction-e2e-${STAMP}.png`
+// 1x1 透明 PNG，用于验证展示图片上传链路
+fs.writeFileSync(E2E_IMAGE, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'))
 
 const TAG_AUCTION = `E2E拍卖-${STAMP}`
 const TAG_PRESALE = `E2E预售-${STAMP}`
@@ -97,7 +103,7 @@ const money = (n) => `¥${Number(n ?? 0).toLocaleString('zh-CN', { minimumFracti
   const preDicts = (await api('/presale-orders/dicts'))?.data || {}
   check(
     aucDicts.statuses?.P === '待发货' && aucDicts.statuses?.X === '已取消' && Object.keys(aucDicts.conditions || {}).length >= 4,
-    '拍卖字典：状态 4 种 + 成色 ≥ 4 种',
+    '拍卖字典：状态 4 种 + 产品状态字典 ≥ 4 种',
     Object.keys(aucDicts.conditions || {}).join('/')
   )
   check(
@@ -115,6 +121,26 @@ const money = (n) => `¥${Number(n ?? 0).toLocaleString('zh-CN', { minimumFracti
   check(finCreateA?.code === 403 && finCreateP?.code === 403, '财务专员写接口 403', `${finCreateA?.message} / ${finCreateP?.message}`)
   check((await api('/auction-orders/page', {}, financeToken))?.code === 200, '财务专员可查拍卖订单列表')
   check((await api('/presale-orders/page', {}, financeToken))?.code === 200, '财务专员可查预售订单列表')
+  const demoListA = (await api('/auction-orders/page?page=1&size=20&keyword=AU202612200001'))?.data?.records || []
+  const demoA = demoListA.find((r) => r.auctionNo === 'AU202612200001') || {}
+  check(
+    (demoA.customerPhone === undefined || demoA.customerPhone === null) && /^\d{3}\*{4}\d{4}$/.test(demoA.customerPhoneMasked || ''),
+    '拍卖列表接口不下发完整买家手机号、只给掩码',
+    String(demoA.customerPhoneMasked)
+  )
+  const demoListP = (await api('/presale-orders/page?page=1&size=20&keyword=PS202612190001'))?.data?.records || []
+  const demoP = demoListP.find((r) => r.presaleNo === 'PS202612190001') || {}
+  check(
+    (demoP.customerPhone === undefined || demoP.customerPhone === null) && /^\d{3}\*{4}\d{4}$/.test(demoP.customerPhoneMasked || ''),
+    '预售列表接口不下发完整客户手机号、只给掩码',
+    String(demoP.customerPhoneMasked)
+  )
+  const demoPDetail = demoP.id ? ((await api(`/presale-orders/${demoP.id}`))?.data || {}) : {}
+  check(
+    /^\d{11}$/.test(String(demoPDetail.customerPhone || '')),
+    '预售详情接口返回完整客户手机号（供操作栏眼睛查看与编辑回填）',
+    String(demoPDetail.customerPhone)
+  )
 
   // 销售专员可写（接口层）
   const saleAuc = await api('/auction-orders', {
@@ -208,6 +234,19 @@ const money = (n) => `¥${Number(n ?? 0).toLocaleString('zh-CN', { minimumFracti
     await page.waitForTimeout(300)
   }
 
+  // 多选下拉：依次点选多个选项（下拉保持展开），结束后 Esc 收起
+  const pickMultiSelect = async (scope, texts) => {
+    await scope.locator('.el-select').first().click()
+    await page.waitForSelector('.el-select-dropdown:visible .el-select-dropdown__item:visible', { timeout: 8000 })
+    for (const text of texts) {
+      const item = page.locator('.el-select-dropdown:visible .el-select-dropdown__item:visible', { hasText: text }).first()
+      await item.click()
+      await page.waitForTimeout(250)
+    }
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(300)
+  }
+
   const confirmMessageBox = async (inputText = '') => {
     const box = page.locator('.el-message-box')
     await box.waitFor({ state: 'visible', timeout: 6000 })
@@ -263,7 +302,16 @@ const money = (n) => `¥${Number(n ?? 0).toLocaleString('zh-CN', { minimumFracti
   check((await formItem('发货地址').innerText()).includes('上海库'), '发货地址默认上海库')
 
   await formItem('直播场次').locator('input').fill(`抖音直播 · E2E场（${STAMP}）`)
-  await pickSelect(formItem('拍品成色'), '', '已拆未摆')
+  // 展示图片：上传后预览显示服务端地址（/uploads/products/...）
+  await formItem('展示图片').locator('input[type=file]').setInputFiles(E2E_IMAGE)
+  await page.waitForSelector('.image-uploader .el-image img', { timeout: 8000 })
+  await page.waitForTimeout(500)
+  const uploadedSrc = await page.locator('.image-uploader .el-image img').first().getAttribute('src')
+  check(String(uploadedSrc || '').startsWith('/uploads/products/'), '上传展示图片成功并显示服务端地址', String(uploadedSrc))
+  // 产品状态多选（已拆未摆 + 有损 / 缺件），摘要同步展示
+  await pickMultiSelect(formItem('产品状态'), ['已拆未摆', '有损 / 缺件'])
+  const summaryStatus = (await page.locator('.summary-list').innerText()).replace(/\s+/g, ' ')
+  check(summaryStatus.includes('已拆未摆') && summaryStatus.includes('有损 / 缺件'), '产品状态多选后摘要展示两项', summaryStatus.slice(0, 120))
   await formItem('拍品名称').locator('input').fill(PRODUCT_AUCTION)
   await fillNumber('一口价', 200)
   await fillNumber('件数', 2)
@@ -313,7 +361,62 @@ const money = (n) => `¥${Number(n ?? 0).toLocaleString('zh-CN', { minimumFracti
   const auctionNo = (await auctionRow.locator('.w-name').first().innerText()).trim()
   check(/^AU\d{8}\d{4}$/.test(auctionNo), '拍卖单号按 AU+日期+序号 自动生成', auctionNo)
   const auctionRowText = (await auctionRow.innerText()).replace(/\s+/g, ' ')
-  check(auctionRowText.includes('¥400.00') && auctionRowText.includes('已拆未摆') && auctionRowText.includes('二手') && auctionRowText.includes('待发货'), '列表行显示金额 / 成色 / 二手 / 待发货', auctionRowText.slice(0, 120))
+  check(
+    auctionRowText.includes('¥400.00') &&
+      auctionRowText.includes('已拆未摆') &&
+      auctionRowText.includes('有损 / 缺件') &&
+      auctionRowText.includes('二手') &&
+      auctionRowText.includes('待发货'),
+    '列表行显示金额 / 多选产品状态 / 二手 / 待发货',
+    auctionRowText.slice(0, 140)
+  )
+
+  // 列顺序：展示图片在拍卖单号后、产品状态为独立列
+  const headers = (await page.locator('.auction-table .el-table__header th .cell').allInnerTexts())
+    .map((t) => t.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+  check(
+    headers.indexOf('展示图片') === 1 && headers.indexOf('产品状态') === 3,
+    '列表列顺序：拍卖单号后为展示图片，拍品后为独立产品状态列',
+    headers.join(' | ')
+  )
+  const thumbCell = auctionRow.locator('td').filter({ has: page.locator('.thumb') })
+  check((await thumbCell.locator('img').count()) === 1, '展示图片列显示上传缩略图')
+  const statusCell = auctionRow.locator('td').filter({ has: page.locator('.status-tags') })
+  const statusCellText = (await statusCell.innerText()).replace(/\s+/g, ' ')
+  check(
+    statusCellText.includes('二手') && statusCellText.includes('已拆未摆') && statusCellText.includes('有损 / 缺件'),
+    '产品状态列独立显示二手 + 多选状态标签',
+    statusCellText
+  )
+
+  // 买家手机号：列表默认打码；点眼睛调详情显示完整号码，再点恢复打码
+  const buyerCell = auctionRow.locator('td').filter({ has: page.locator('.phone-line') })
+  const buyerMaskedText = (await buyerCell.innerText()).replace(/\s+/g, ' ')
+  check(buyerMaskedText.includes('****') && !/\d{7,}/.test(buyerMaskedText), '买家列手机号默认打码', buyerMaskedText)
+  const createdList = (await api('/auction-orders/page?page=1&size=10&keyword=' + encodeURIComponent(PRODUCT_AUCTION)))?.data?.records || []
+  const createdRec = createdList.find((r) => r.productName === PRODUCT_AUCTION) || {}
+  const createdDetail = (await api(`/auction-orders/${createdRec.id}`))?.data || {}
+  check(
+    (createdRec.customerPhone === undefined || createdRec.customerPhone === null) && /\*{4}/.test(createdRec.customerPhoneMasked || ''),
+    '列表接口不下发完整手机号、只给掩码',
+    String(createdRec.customerPhoneMasked)
+  )
+  const fullPhone = String(createdDetail.customerPhone || '')
+  check(fullPhone.length >= 7 && !fullPhone.includes('*'), '详情接口返回完整买家手机号', fullPhone)
+  const phoneEyeA = auctionRow.locator('.op-icon.phone-eye')
+  check(
+    (await auctionRow.locator('.eye-btn').count()) === 0 && (await phoneEyeA.count()) === 1,
+    '拍卖单查看手机号的小眼睛在操作列（买家列无眼睛）'
+  )
+  await phoneEyeA.click()
+  check(!!fullPhone && (await waitRowContains('.auction-table', PRODUCT_AUCTION, fullPhone)), '点操作栏眼睛后买家列显示完整手机号', fullPhone)
+  auctionRow = rowOf('.auction-table', PRODUCT_AUCTION)
+  await page.screenshot({ path: '/tmp/auction-list-row-1440.png' })
+  await auctionRow.locator('.op-icon.phone-eye').click()
+  await page.waitForTimeout(400)
+  const buyerHiddenText = (await auctionRow.locator('td').filter({ has: page.locator('.phone-line') }).innerText()).replace(/\s+/g, ' ')
+  check(!buyerHiddenText.includes(fullPhone) && buyerHiddenText.includes('****'), '再点眼睛后恢复打码', buyerHiddenText)
 
   // 详情抽屉
   await auctionRow.locator('.op-icon[aria-label="查看详情"]').click()
@@ -322,6 +425,8 @@ const money = (n) => `¥${Number(n ?? 0).toLocaleString('zh-CN', { minimumFracti
   await page.waitForTimeout(500)
   const drawerText = (await drawer.innerText()).replace(/\s+/g, ' ')
   check(drawerText.includes(auctionNo) && drawerText.includes(PRODUCT_AUCTION) && drawerText.includes('¥400.00'), '详情抽屉展示拍卖单号 / 拍品 / 成交金额', auctionNo)
+  check(drawerText.includes('产品状态') && drawerText.includes('已拆未摆') && drawerText.includes('有损 / 缺件'), '详情抽屉展示多选产品状态')
+  check((await drawer.locator('img').count()) >= 1, '详情抽屉展示拍品图片', String(await drawer.locator('img').count()))
   await page.screenshot({ path: '/tmp/auction-detail-1440.png' })
   await page.keyboard.press('Escape')
   await page.waitForTimeout(500)
@@ -333,6 +438,8 @@ const money = (n) => `¥${Number(n ?? 0).toLocaleString('zh-CN', { minimumFracti
   await page.waitForTimeout(900)
   check((await page.locator('.page-title').innerText()).replace(/\s+/g, ' ').includes('编辑拍卖订单'), '进入编辑拍卖订单页')
   check((await formItem('拍品名称').locator('input').inputValue()) === PRODUCT_AUCTION, '编辑页回填拍品名称')
+  check((await formItem('产品状态').innerText()).includes('已拆未摆'), '编辑页回填多选产品状态')
+  check((await formItem('展示图片').locator('.el-image img').count()) === 1, '编辑页回填展示图片预览')
   await fillNumber('一口价', 250)
   await page.waitForTimeout(300)
   check((await page.locator('.summary-pay').innerText()).trim() === money(500), '编辑改价后摘要实时重算 ¥500.00')
@@ -345,6 +452,7 @@ const money = (n) => `¥${Number(n ?? 0).toLocaleString('zh-CN', { minimumFracti
   auctionRow = rowOf('.auction-table', PRODUCT_AUCTION)
   const editedRowText = (await auctionRow.innerText()).replace(/\s+/g, ' ')
   check(editedRowText.includes('¥500.00') && editedRowText.includes('¥250.00 × 2 件'), '编辑后列表金额重算为 ¥500.00', editedRowText.slice(0, 120))
+  check((await auctionRow.locator('td').filter({ has: page.locator('.thumb') }).locator('img').count()) === 1, '编辑保存后展示图片保留')
 
   // 状态流转：发货 → 完成
   await auctionRow.locator('.op-icon[aria-label="发货确认"]').click()
@@ -366,7 +474,7 @@ const money = (n) => `¥${Number(n ?? 0).toLocaleString('zh-CN', { minimumFracti
       auctionTime: '2026-12-20 21:20:00',
       productName: PRODUCT_AUCTION_CANCEL,
       secondHand: true,
-      itemCondition: 'MISB',
+      productStatuses: ['MISB'],
       price: 120,
       quantity: 1,
       customerName: '苏晚棠',
@@ -467,6 +575,13 @@ const money = (n) => `¥${Number(n ?? 0).toLocaleString('zh-CN', { minimumFracti
   await page.waitForTimeout(300)
   const preCustName = await formItem('客户姓名').locator('input').inputValue()
   check(preCustName.length > 0, '选中大客户自动带出客户姓名', preCustName)
+  let preCustPhone = (await formItem('客户电话').locator('input').inputValue()).trim()
+  if (!preCustPhone) {
+    preCustPhone = '13800138000'
+    await formItem('客户电话').locator('input').fill(preCustPhone)
+    await page.waitForTimeout(300)
+  }
+  check(/^1\d{10}$/.test(preCustPhone), '新建预售单有客户电话（大客户带出或手填）', preCustPhone)
   await page.locator('.address-detail input').fill(`文三路 ${STAMP.slice(-4)} 号`)
   await formItem('备注').locator('textarea').fill(TAG_PRESALE)
   await page.waitForTimeout(400)
@@ -489,6 +604,43 @@ const money = (n) => `¥${Number(n ?? 0).toLocaleString('zh-CN', { minimumFracti
     presaleRowText.slice(0, 140)
   )
 
+  // 列表接口脱敏：只给掩码；详情接口返回完整电话
+  const preListApi = await api(`/presale-orders/page?keyword=${encodeURIComponent(PRODUCT_PRESALE)}&page=1&size=10`)
+  const preApiRow = (preListApi?.data?.records || []).find((r) => r.productName === PRODUCT_PRESALE) || {}
+  check(
+    !('customerPhone' in preApiRow) && /^\d{3}\*{4}\d{4}$/.test(preApiRow.customerPhoneMasked || ''),
+    '预售列表接口不下发完整客户电话、只给掩码',
+    `${preApiRow.customerPhoneMasked || '—'} / keys=${Object.keys(preApiRow).filter((k) => k.toLowerCase().includes('phone')).join(',')}`
+  )
+  const preDetailApi = preApiRow.id ? ((await api(`/presale-orders/${preApiRow.id}`))?.data || {}) : {}
+  check(
+    preDetailApi.customerPhone === preCustPhone,
+    '预售详情接口返回完整客户电话',
+    preDetailApi.customerPhone || '—'
+  )
+
+  // 客户列默认打码，点操作栏眼睛才显示完整号码
+  const maskedPhone = (await presaleRow.locator('.phone-text').innerText()).trim()
+  check(
+    /^\d{3}\*{4}\d{4}$/.test(maskedPhone) && maskedPhone !== preCustPhone,
+    '预售列表客户手机号默认打码',
+    maskedPhone
+  )
+  const phoneEye = presaleRow.locator('.op-icon.phone-eye')
+  check((await phoneEye.count()) === 1, '操作列有查看手机号的眼睛按钮')
+  await phoneEye.click()
+  await page.waitForTimeout(800)
+  const shownPhone = (await presaleRow.locator('.phone-text').innerText()).trim()
+  check(
+    shownPhone === preCustPhone && (await phoneEye.getAttribute('aria-label')) === '隐藏手机号',
+    '点操作栏眼睛后客户列显示完整手机号',
+    shownPhone
+  )
+  await page.screenshot({ path: '/tmp/presale-list-phone-revealed.png' })
+  await phoneEye.click()
+  await page.waitForTimeout(400)
+  check((await presaleRow.locator('.phone-text').innerText()).trim() === maskedPhone, '再点操作栏眼睛恢复打码')
+
   // 详情抽屉
   await presaleRow.locator('.op-icon[aria-label="查看详情"]').click()
   const drawer2 = page.locator('.el-drawer:visible')
@@ -496,6 +648,7 @@ const money = (n) => `¥${Number(n ?? 0).toLocaleString('zh-CN', { minimumFracti
   await page.waitForTimeout(500)
   const drawer2Text = (await drawer2.innerText()).replace(/\s+/g, ' ')
   check(drawer2Text.includes(presaleNo) && drawer2Text.includes(PRODUCT_PRESALE) && drawer2Text.includes('¥1,600.00') && drawer2Text.includes('到货说明'), '预售详情抽屉展示单号 / 商品 / 尾款 / 到货说明')
+  check(drawer2Text.includes(preCustPhone), '预售详情抽屉展示完整客户电话', preCustPhone)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(500)
 
@@ -506,6 +659,11 @@ const money = (n) => `¥${Number(n ?? 0).toLocaleString('zh-CN', { minimumFracti
   await page.waitForTimeout(900)
   check((await page.locator('.page-title').innerText()).replace(/\s+/g, ' ').includes('编辑预售订单'), '进入编辑预售订单页')
   check((await formItem('预售商品名称').locator('input').inputValue()) === PRODUCT_PRESALE, '编辑页回填预售商品名称')
+  check(
+    (await formItem('客户电话').locator('input').inputValue()).trim() === preCustPhone,
+    '编辑页回填完整客户电话',
+    preCustPhone
+  )
   await fillNumber('定金', 500)
   await page.waitForTimeout(300)
   await page.locator('.summary-save').click()
@@ -629,6 +787,11 @@ const money = (n) => `¥${Number(n ?? 0).toLocaleString('zh-CN', { minimumFracti
   await page.waitForTimeout(900)
   overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
   check(overflow <= 1, '1280 宽度预售订单列表无横向溢出', `溢出 ${overflow}px`)
+  const preWrap = await page.evaluate(() => {
+    const wrap = document.querySelector('.presale-table .el-table__body-wrapper .el-scrollbar__wrap') || document.querySelector('.presale-table .el-scrollbar__wrap')
+    return wrap ? { client: wrap.clientWidth, scroll: wrap.scrollWidth } : null
+  })
+  check(!preWrap || preWrap.scroll <= preWrap.client + 1, '1280 宽度预售列表表格内部无横向滚动', JSON.stringify(preWrap))
   await page.screenshot({ path: '/tmp/presale-list-1280.png' })
 
   /* ---------- 7. 运行时报错 ---------- */
